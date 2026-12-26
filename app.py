@@ -14,18 +14,20 @@ THEMES = {
 ACC = dict(night="#7C5CFF", day="#FFB020", good="#16A34A", bad="#E5484D", blue="#3B82F6")
 
 # ---------- helpers ----------
+ICONS = {'moon': '<svg class="lucide lucide-moon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /> </svg>', 'package': '<svg class="lucide lucide-package" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /> <path d="M12 22V12" /> <polyline points="3.29 7 12 12 20.71 7" /> <path d="m7.5 4.27 9 5.15" /> </svg>', 'wallet': '<svg class="lucide lucide-wallet" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /> <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /> </svg>', 'shopping-cart': '<svg class="lucide lucide-shopping-cart" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="m2.05 2.05 1.099-.028a1 1 0 0 1 1.008.815l2.69 14.347A1 1 0 0 0 7.83 18H18" /> <path d="M4.563 5h16.435a1 1 0 0 1 .981 1.204l-1.026 6.226A2 2 0 0 1 18.962 14H6.25" /> <circle cx="18" cy="20" r="2" /> <circle cx="8" cy="20" r="2" /> </svg>', 'trending-up': '<svg class="lucide lucide-trending-up" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M16 7h6v6" /> <path d="m22 7-8.5 8.5-5-5L2 17" /> </svg>', 'repeat': '<svg class="lucide lucide-repeat" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="m17 2 4 4-4 4" /> <path d="M3 11v-1a4 4 0 0 1 4-4h14" /> <path d="m7 22-4-4 4-4" /> <path d="M21 13v1a4 4 0 0 1-4 4H3" /> </svg>', 'clock': '<svg class="lucide lucide-clock" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <circle cx="12" cy="12" r="10" /> <path d="M12 6v6l4 2" /> </svg>', 'chart-line': '<svg class="lucide lucide-chart-line" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="m19 9-5 5-4-4-3 3" /> </svg>', 'truck': '<svg class="lucide lucide-truck" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2" /> <path d="M15 18H9" /> <path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14" /> <circle cx="17" cy="18" r="2" /> <circle cx="7" cy="18" r="2" /> </svg>', 'flask-conical': '<svg class="lucide lucide-flask-conical" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" /> <path d="M6.453 15h11.094" /> <path d="M8.5 2h7" /> </svg>', 'map-pin': '<svg class="lucide lucide-map-pin" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /> <circle cx="12" cy="10" r="3" /> </svg>', 'chart-column': '<svg class="lucide lucide-chart-column" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="M18 17V9" /> <path d="M13 17V5" /> <path d="M8 17v-3" /> </svg>', 'table': '<svg class="lucide lucide-table" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M12 3v18" /> <rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M3 9h18" /> <path d="M3 15h18" /> </svg>'}
+
 @st.cache_data
 def icon(name: str, color: str = "currentColor", size: int = 20) -> str:
     p = ASSETS / "icons" / f"{name}.svg"
-    if not p.exists(): return ""
-    s = p.read_text().replace("currentColor", color)
+    s = (p.read_text() if p.exists() else ICONS.get(name, "")).replace("currentColor", color)
+    if not s: return ""
     return s.replace('width="24"', f'width="{size}"').replace('height="24"', f'height="{size}"')
 
 @st.cache_data
 def img64(name: str) -> str:
     for ext in ("jpg", "jpeg", "png"):          # drop your own hero.jpg here to override
-        p = ASSETS / "images" / f"{name}.{ext}"
-        if p.exists(): return f"data:image/{'jpeg' if ext != 'png' else 'png'};base64," + base64.b64encode(p.read_bytes()).decode()
+        p = next((q for q in (ASSETS / "images" / f"{name}.{ext}", ROOT / f"{name}.{ext}", ASSETS / f"{name}.{ext}") if q.exists()), None)
+        if p: return f"data:image/{'jpeg' if ext != 'png' else 'png'};base64," + base64.b64encode(p.read_bytes()).decode()
     return ""
 
 @st.cache_data(show_spinner=False)
@@ -157,7 +159,7 @@ banner = img64("hero_banner")
 if banner:   # custom Zippto banner artwork (replace assets/images/hero_banner.png to change it)
     st.markdown(f'<div class="herob"><img src="{banner}" alt="Zippto Night Owl: is the midnight rush worth it? 12 AM to 4 AM night delivery"></div>', unsafe_allow_html=True)
 else:
-    st.markdown(f"""<div class="hero" style="background-image:linear-gradient(90deg,rgba(6,9,30,.88),rgba(6,9,30,.35)),url('{img64('hero')}')">
+    st.markdown(f"""<div class="hero" style="background:linear-gradient(120deg,#2a1065,#5420A8 55%,#873BEB)">
 <div class="txt"><h1>Zippto Night Owl</h1><p class="hi">WELCOME BACK</p>
 <p>Does midnight to 4 AM delivery make money, and did free delivery build a habit? All times in IST, delivered orders only.</p></div></div>""", unsafe_allow_html=True)
 if d.empty: st.warning("No orders match these filters. Widen the date range or reset the filters."); st.stop()
@@ -172,8 +174,8 @@ for lab, key, ic, pre, suf, dec, col in SPEC:
     ch = None if not p else 100 * (k[key] - p) / abs(p)
     cards.append(dict(label=lab, value=v, pre=pre, suf=suf, dec=dec, color=col, svg=icon(ic, col, 22), change=ch))
 embed(f"""<style>
-*{{box-sizing:border-box;font-family:Inter,'Segoe UI',sans-serif}} body{{margin:0;background:transparent}}
-.g{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}}
+*{{box-sizing:border-box;font-family:Inter,'Segoe UI',sans-serif}} body{{margin:0;background:transparent;overflow:hidden}} @media(max-width:560px){{.g{{grid-template-columns:repeat(2,1fr)}}}}
+.g{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}}
 .c{{background:{T['surface']};border:1px solid {T['line']};border-radius:16px;padding:14px 16px;box-shadow:0 6px 18px rgba(0,0,0,.14);
  opacity:0;transform:translateY(12px);animation:in .6s ease forwards;transition:transform .2s,box-shadow .2s}}
 .c:hover{{transform:translateY(-4px);box-shadow:0 14px 28px rgba(0,0,0,.28)}}
@@ -190,7 +192,7 @@ C.forEach((c,i)=>{{const e=document.createElement('div');e.className='c';e.style
  document.getElementById('g').appendChild(e);const n=e.querySelector('.n');
  if(reduce){{n.textContent=fmt(c.value,c.dec);return}}
  const t0=performance.now();(function f(t){{const p=Math.min((t-t0)/1100,1),s=1-Math.pow(1-p,3);n.textContent=fmt(c.value*s,c.dec);if(p<1)requestAnimationFrame(f)}})(t0)}});
-</script>""", 150)
+</script>""", 300)
 
 ph = st.empty(); ph.markdown('<div class="skel"></div>', unsafe_allow_html=True); time.sleep(.15); ph.empty()
 page = st.session_state.page
