@@ -1,0 +1,276 @@
+"""Zippto Night Owl: premium analytics dashboard.  Run: streamlit run app.py"""
+import base64, json, pathlib, time
+import numpy as np, pandas as pd, plotly.express as px, plotly.graph_objects as go
+import streamlit as st, streamlit.components.v1 as components
+embed = (lambda html, height: st.iframe(html, height=height)) if hasattr(st, 'iframe') else (lambda html, height: components.html(html, height=height))
+
+st.set_page_config(page_title="Zippto Night Owl", page_icon="🌙", layout="wide")
+ROOT = pathlib.Path(__file__).parent; ASSETS = ROOT / "assets"
+USERS = {"free_delivery": 21098, "control": 20902}; STORE_COST = 2300
+CITIES = {"Bengaluru": (12.97, 77.59), "Mumbai": (19.07, 72.88), "Gurugram": (28.46, 77.03), "Hyderabad": (17.38, 78.48)}
+THEMES = {
+    "dark": dict(bg="#0B1020", surface="#151C36", surface2="#1B2444", line="#2B3A67", ink="#E8ECF5", muted="#9AA4B2", tpl="plotly_dark", grid="#1f2a4d"),
+    "light": dict(bg="#F7F4FC", surface="#FFFFFF", surface2="#EFE9FB", line="#D9CFEF", ink="#211735", muted="#5E5675", tpl="plotly_white", grid="#E6EAF4")}
+ACC = dict(night="#7C5CFF", day="#FFB020", good="#16A34A", bad="#E5484D", blue="#3B82F6")
+
+# ---------- helpers ----------
+@st.cache_data
+def icon(name: str, color: str = "currentColor", size: int = 20) -> str:
+    p = ASSETS / "icons" / f"{name}.svg"
+    if not p.exists(): return ""
+    s = p.read_text().replace("currentColor", color)
+    return s.replace('width="24"', f'width="{size}"').replace('height="24"', f'height="{size}"')
+
+@st.cache_data
+def img64(name: str) -> str:
+    for ext in ("jpg", "jpeg", "png"):          # drop your own hero.jpg here to override
+        p = ASSETS / "images" / f"{name}.{ext}"
+        if p.exists(): return f"data:image/{'jpeg' if ext != 'png' else 'png'};base64," + base64.b64encode(p.read_bytes()).decode()
+    return ""
+
+@st.cache_data(show_spinner=False)
+def load() -> pd.DataFrame:
+    d = pd.read_csv(ROOT / "dashboard_data.csv.gz", parse_dates=["order_date"])
+    d["time"] = np.where(d.night == 1, "Night", "Day"); d["grp"] = d.grp.fillna("unassigned")
+    for c in ["gmv", "cm", "var_cm", "net_rev", "refund"]: d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0)
+    d["week"] = d.order_date.dt.to_period("W-SUN").dt.start_time
+    return d
+
+def kpis(x: pd.DataFrame) -> dict:
+    if x.empty: return {}
+    per = x.groupby("customer_id").size()
+    return dict(orders=len(x), gmv=x.gmv.sum(), aov=x.gmv.mean(), cm=x.cm.mean(), repeat=100 * (per >= 2).mean(), ontime=100 * x.on_time.mean())
+
+@st.cache_data
+def to_csv(x: pd.DataFrame) -> bytes: return x.to_csv(index=False).encode()
+
+# ---------- state, theme ----------
+st.session_state.setdefault("page", "Overview")
+dark = st.sidebar.toggle("Dark mode", True, key="dark"); T = THEMES["dark" if dark else "light"]
+CSS = """<style>
+:root { --bg:__BG__; --surface:__SURF__; --surface2:__SURF2__; --line:__LINE__; --ink:__INK__; --muted:__MUTED__; --p1:#5420A8; --p2:#873BEB; --yel:#FFD600; }
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] { background: var(--bg); color: var(--ink); font-family: Inter, 'Segoe UI', sans-serif; }
+header[data-testid="stHeader"] { background: var(--bg); } header[data-testid="stHeader"] * { color: var(--ink) !important; }
+.block-container { padding: 1.2rem 2rem 3rem; max-width: 1450px; }
+section[data-testid="stSidebar"] { background: var(--surface); border-right: 1px solid var(--line); }
+.stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp label,.stApp li,.stApp span,.stApp small,[data-testid="stCaptionContainer"],[data-testid="stWidgetLabel"] * { color: var(--ink); }
+[data-testid="stCaptionContainer"] * { color: var(--muted); }
+/* buttons */
+.stApp [data-testid="stBaseButton-secondary"] { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; transition: transform .15s, box-shadow .15s, border-color .15s; }
+.stApp [data-testid="stBaseButton-secondary"] * { color: var(--ink) !important; }
+.stApp [data-testid="stBaseButton-primary"] { background: linear-gradient(135deg,var(--p1),var(--p2)); border: 0; border-radius: 12px; box-shadow: 0 6px 16px rgba(84,32,168,.35), inset 4px 0 0 var(--yel); }
+.stApp [data-testid="stBaseButton-primary"] * { color: #fff !important; }
+.stApp [data-testid^="stBaseButton"]:hover { transform: translateY(-1px); border-color: var(--p2); box-shadow: 0 6px 14px rgba(0,0,0,.2); }
+/* inputs, dropdowns, popovers */
+.stApp div[data-baseweb="select"] > div, .stApp div[data-baseweb="input"], .stApp div[data-baseweb="base-input"], .stApp input, .stApp textarea { background: var(--surface) !important; color: var(--ink) !important; border-color: var(--line) !important; }
+.stApp div[data-baseweb="select"] * { color: var(--ink); } .stApp div[data-baseweb="select"] svg { fill: var(--ink); }
+div[data-baseweb="popover"] > div, div[data-baseweb="popover"] ul, div[data-baseweb="calendar"], div[data-baseweb="calendar"] * { background: var(--surface) !important; color: var(--ink) !important; }
+li[role="option"]:hover, li[aria-selected="true"] { background: var(--surface2) !important; }
+span[data-baseweb="tag"] { background: var(--p2) !important; } span[data-baseweb="tag"] * { color: #fff !important; }
+[data-testid="stSlider"] *, [data-testid="stCheckbox"] *, [data-testid="stToggle"] *, [data-testid="stRadio"] * { color: var(--ink); }
+/* metrics, expanders, tabs */
+[data-testid="stMetric"] { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
+[data-testid="stMetric"] * { color: var(--ink) !important; } [data-testid="stMetricLabel"] * { color: var(--muted) !important; }
+[data-testid="stExpander"] { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; } [data-testid="stExpander"] * { color: var(--ink); }
+[data-testid="stDownloadButton"] button { background: linear-gradient(135deg,var(--p1),var(--p2)); border: 0; border-radius: 12px; } [data-testid="stDownloadButton"] button * { color: #fff !important; }
+/* tables */
+.tblw { overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.tbl { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.tbl th { position: sticky; top: 0; background: var(--surface2); color: var(--muted); text-align: left; padding: 8px 12px; font-weight: 600; }
+.tbl td { padding: 7px 12px; border-top: 1px solid var(--line); color: var(--ink); } .tbl tr:hover td { background: rgba(135,59,235,.10); }
+/* motion + components */
+@keyframes fadeUp { from { opacity:0; transform: translateY(14px); } to { opacity:1; transform:none; } }
+@keyframes shimmer { 0% { background-position:-400px 0; } 100% { background-position:400px 0; } }
+div[data-testid="stVerticalBlock"] > div { animation: fadeUp .55s ease both; }
+.herob { text-align:center; margin-bottom:16px; }
+.herob img { width:auto; max-width:100%; max-height:430px; border-radius:20px; box-shadow:0 14px 36px rgba(40,20,90,.45); }
+.hero { position:relative; border-radius:20px; overflow:hidden; min-height:210px; margin-bottom:16px; background-size:cover; background-position:center; display:flex; align-items:center; }
+.stApp .hero .txt { padding:28px 36px; max-width:640px; } .stApp .hero h1 { color:#fff; margin:0 0 6px; font-size:2.1rem; } .stApp .hero p { color:#dcd8ff; margin:2px 0; }
+.stApp .sec { display:flex; align-items:center; gap:10px; margin:22px 0 8px; font-weight:700; font-size:1.15rem; color:var(--ink); }
+.stApp .insight, .stApp .insight * { color:var(--ink); }
+.insight { background:var(--surface); border:1px solid var(--line); border-left:4px solid var(--p2); border-radius:12px; padding:12px 16px; margin-bottom:10px; transition:transform .2s, box-shadow .2s; }
+.insight:hover { transform:translateY(-2px); box-shadow:0 8px 20px rgba(0,0,0,.18); }
+.skel { height:260px; border-radius:16px; background:linear-gradient(90deg,var(--surface) 25%,var(--line) 50%,var(--surface) 75%); background-size:800px 100%; animation:shimmer 1.2s infinite linear; }
+@media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+</style>"""
+for k_, v_ in {"__BG__": T["bg"], "__SURF__": T["surface"], "__SURF2__": T["surface2"], "__LINE__": T["line"], "__INK__": T["ink"], "__MUTED__": T["muted"]}.items(): CSS = CSS.replace(k_, v_)
+st.markdown(CSS, unsafe_allow_html=True)
+
+def table(df, height=380, index=False):
+    """Theme-aware HTML table (follows light/dark mode, unlike the native grid)."""
+    html = df.to_html(index=index, border=0, classes="tbl", float_format=lambda v: f"{v:,.2f}", na_rep="")
+    st.markdown(f'<div class="tblw" style="max-height:{height}px">{html}</div>', unsafe_allow_html=True)
+
+BANDC = {"1 Night 00-04": "#7C5CFF", "2 Morning 04-12": "#FFD600", "3 Afternoon 12-17": "#3B82F6", "4 Evening 17-22": "#F472B6", "5 Late 22-24": "#14B8A6"}
+
+def style(fig, h=380):
+    fig.update_layout(template=T["tpl"], height=h, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", transition=dict(duration=450),
+                      font=dict(family="Inter, Segoe UI, sans-serif", color=T["ink"]), margin=dict(l=10, r=10, t=55, b=10), legend_title_text="")
+    fig.update_xaxes(gridcolor=T["grid"]); fig.update_yaxes(gridcolor=T["grid"]); return fig
+
+def section(title, ic): st.markdown(f'<div class="sec">{icon(ic, ACC["night"], 22)}{title}</div>', unsafe_allow_html=True)
+COL = {"Night": ACC["night"], "Day": ACC["day"]}
+
+# ---------- first-load experience ----------
+raw = load()
+if "loaded" not in st.session_state:
+    bar = st.progress(0, text="Loading orders…")
+    for i, msg in enumerate(["Reading data", "Applying IST fixes", "Building metrics", "Ready"]): time.sleep(.12); bar.progress((i + 1) * 25, text=msg)
+    bar.empty(); st.session_state.loaded = True; st.toast("Dashboard ready", icon="✅")
+
+# ---------- sidebar: navigation + filters ----------
+st.sidebar.markdown(f'<div class="sec" style="margin-top:0">{icon("moon", ACC["night"], 24)} Zippto Night Owl</div>', unsafe_allow_html=True)
+NAV = [("Overview", ":material/dashboard:"), ("Unit economics", ":material/payments:"), ("Experiment", ":material/science:"),
+       ("Cities & stores", ":material/storefront:"), ("Data explorer", ":material/table_view:")]
+for name, ic in NAV:
+    if st.sidebar.button(name, icon=ic, use_container_width=True, type="primary" if st.session_state.page == name else "secondary", key=f"nav_{name}"):
+        st.session_state.page = name; st.rerun()
+st.sidebar.markdown("---")
+RESET = {"mode": "Since launch", "city": [], "band": [], "grp": [], "hrs": (0, 23), "q": ""}
+for k_, v_ in RESET.items(): st.session_state.setdefault(f"f_{k_}", v_)
+if st.sidebar.button("Reset filters", icon=":material/restart_alt:", use_container_width=True):
+    for k_, v_ in RESET.items(): st.session_state[f"f_{k_}"] = v_
+    st.toast("Filters reset", icon="✅"); st.rerun()
+lo, hi = raw.order_date.min().date(), raw.order_date.max().date(); launch = pd.Timestamp("2026-09-28").date()
+mode = st.sidebar.selectbox("Period", ["Since launch", "All 16 weeks", "Custom range"], key="f_mode")
+if mode == "Custom range":
+    r = st.sidebar.date_input("Date range", (launch, hi), min_value=lo, max_value=hi)
+    start, end = (r[0], r[1]) if isinstance(r, tuple) and len(r) == 2 else (lo, hi)
+else: start, end = (launch, hi) if mode == "Since launch" else (lo, hi)
+sel = {}
+for col, label in [("city", "City"), ("band", "Hour band"), ("grp", "Experiment group")]:
+    sel[col] = st.sidebar.multiselect(label, sorted(raw[col].unique()), key=f"f_{col}")
+hrs = st.sidebar.slider("Hour of day", 0, 23, key="f_hrs"); q = st.sidebar.text_input("Search order, customer or store ID", key="f_q").strip()
+
+def apply(frame, s, e):
+    f = frame[(frame.order_date.dt.date >= s) & (frame.order_date.dt.date <= e) & frame.hour.between(*hrs)]
+    for col, v in sel.items():
+        if v: f = f[f[col].isin(v)]
+    if q: f = f[f.order_id.str.contains(q, case=False) | f.customer_id.str.contains(q, case=False) | f.store_id.str.contains(q, case=False)]
+    return f
+d = apply(raw, start, end); span = (end - start).days + 1
+prev = apply(raw, start - pd.Timedelta(days=span), start - pd.Timedelta(days=1)) if mode != "All 16 weeks" else raw.iloc[0:0]
+st.sidebar.caption(f"{len(d):,} of {len(raw):,} orders selected")
+
+# ---------- hero ----------
+banner = img64("hero_banner")
+if banner:   # custom Zippto banner artwork (replace assets/images/hero_banner.png to change it)
+    st.markdown(f'<div class="herob"><img src="{banner}" alt="Zippto Night Owl: is the midnight rush worth it? 12 AM to 4 AM night delivery"></div>', unsafe_allow_html=True)
+else:
+    st.markdown(f"""<div class="hero" style="background-image:linear-gradient(90deg,rgba(6,9,30,.88),rgba(6,9,30,.35)),url('{img64('hero')}')">
+<div class="txt"><h1>Zippto Night Owl</h1><p class="hi">WELCOME BACK</p>
+<p>Does midnight to 4 AM delivery make money, and did free delivery build a habit? All times in IST, delivered orders only.</p></div></div>""", unsafe_allow_html=True)
+if d.empty: st.warning("No orders match these filters. Widen the date range or reset the filters."); st.stop()
+
+# ---------- KPI cards (animated counters in an isolated component) ----------
+k, kp = kpis(d), kpis(prev)
+SPEC = [("Orders", "orders", "package", "", "", 0, ACC["blue"]), ("GMV (₹ cr)", "gmv", "wallet", "₹", "", 2, ACC["good"]), ("AOV", "aov", "shopping-cart", "₹", "", 0, ACC["day"]),
+        ("Margin / order", "cm", "trending-up", "₹", "", 1, ACC["night"]), ("Repeat rate", "repeat", "repeat", "", "%", 1, "#E5588A"), ("On-time", "ontime", "clock", "", "%", 1, "#0EA5C6")]
+cards = []
+for lab, key, ic, pre, suf, dec, col in SPEC:
+    v = k[key] / (1e7 if key == "gmv" else 1); p = kp.get(key) if kp else None
+    ch = None if not p else 100 * (k[key] - p) / abs(p)
+    cards.append(dict(label=lab, value=v, pre=pre, suf=suf, dec=dec, color=col, svg=icon(ic, col, 22), change=ch))
+embed(f"""<style>
+*{{box-sizing:border-box;font-family:Inter,'Segoe UI',sans-serif}} body{{margin:0;background:transparent}}
+.g{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}}
+.c{{background:{T['surface']};border:1px solid {T['line']};border-radius:16px;padding:14px 16px;box-shadow:0 6px 18px rgba(0,0,0,.14);
+ opacity:0;transform:translateY(12px);animation:in .6s ease forwards;transition:transform .2s,box-shadow .2s}}
+.c:hover{{transform:translateY(-4px);box-shadow:0 14px 28px rgba(0,0,0,.28)}}
+.top{{display:flex;justify-content:space-between;align-items:center;color:{T['muted']};font-size:.74rem;letter-spacing:.05em;text-transform:uppercase}}
+.ic{{width:36px;height:36px;border-radius:10px;display:grid;place-items:center}}
+.v{{color:{T['ink']};font-size:1.7rem;font-weight:700;margin:8px 0 4px}} .d{{font-size:.78rem;font-weight:600}} .na{{color:{T['muted']};font-weight:400}}
+@keyframes in{{to{{opacity:1;transform:none}}}} @media (prefers-reduced-motion:reduce){{.c{{animation:none;opacity:1;transform:none}}}}
+</style><div class="g" id="g"></div><script>
+const C={json.dumps(cards)};const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fmt=(v,d)=>v.toLocaleString('en-IN',{{minimumFractionDigits:d,maximumFractionDigits:d}});
+C.forEach((c,i)=>{{const e=document.createElement('div');e.className='c';e.style.animationDelay=(i*80)+'ms';
+ let ch=c.change===null?'<span class="na">no earlier period</span>':`<span style="color:${{c.change>=0?'#16A34A':'#E5484D'}}">${{c.change>=0?'▲':'▼'}} ${{Math.abs(c.change).toFixed(1)}}%</span> <span class="na">vs previous</span>`;
+ e.innerHTML=`<div class="top">${{c.label}}<div class="ic" style="background:${{c.color}}22">${{c.svg}}</div></div><div class="v">${{c.pre}}<span class="n">0</span>${{c.suf}}</div><div class="d">${{ch}}</div>`;
+ document.getElementById('g').appendChild(e);const n=e.querySelector('.n');
+ if(reduce){{n.textContent=fmt(c.value,c.dec);return}}
+ const t0=performance.now();(function f(t){{const p=Math.min((t-t0)/1100,1),s=1-Math.pow(1-p,3);n.textContent=fmt(c.value*s,c.dec);if(p<1)requestAnimationFrame(f)}})(t0)}});
+</script>""", 150)
+
+ph = st.empty(); ph.markdown('<div class="skel"></div>', unsafe_allow_html=True); time.sleep(.15); ph.empty()
+page = st.session_state.page
+
+# ---------- pages ----------
+if page == "Overview":
+    section("Orders and trends", "chart-line")
+    metric = st.selectbox("Trend metric", ["Orders", "GMV (₹)", "Margin per order (₹)", "AOV (₹)"], key="trend")
+    w = d.groupby(["week", "time"]).agg(Orders=("gmv", "size"), **{"GMV (₹)": ("gmv", "sum"), "Margin per order (₹)": ("cm", "mean"), "AOV (₹)": ("gmv", "mean")}).reset_index()
+    a, b = st.columns([3, 2])
+    a.plotly_chart(style(px.line(w, x="week", y=metric, color="time", markers=True, color_discrete_map=COL, title=f"Weekly {metric.lower()}", labels={"week": "Week starting"})), width="stretch", theme=None)
+    s = d.groupby("band").size().reset_index(name="orders")
+    pie = px.pie(s, names="band", values="orders", hole=.6, color="band", color_discrete_map=BANDC, title="Share of orders by hour band")
+    pie.update_traces(textinfo="percent", textfont=dict(size=13, color="#fff"), pull=[.07 if x.startswith("1") else 0 for x in s.band], marker=dict(line=dict(color=T["surface"], width=3)), sort=False)
+    pie.update_layout(annotations=[dict(text=f"{len(d):,}<br>orders", x=.5, y=.5, showarrow=False, font=dict(size=15, color=T["ink"]))])
+    b.plotly_chart(style(pie), width="stretch", theme=None)
+    a, b = st.columns(2)
+    h = d.groupby(["hour", "time"]).size().reset_index(name="orders")
+    a.plotly_chart(style(px.bar(h, x="hour", y="orders", color="time", color_discrete_map=COL, title="Orders by hour of day", labels={"hour": "Hour (IST)"})), width="stretch", theme=None)
+    b.plotly_chart(style(px.histogram(d[d.gmv < d.gmv.quantile(.99)], x="gmv", color="time", nbins=40, barmode="overlay", opacity=.7, color_discrete_map=COL, title="Order value distribution", labels={"gmv": "Order value (₹)"})), width="stretch", theme=None)
+    section("Playback: orders by city, week by week", "truck")
+    pb = d.groupby([d.week.dt.strftime("%d %b"), "city", "time"]).size().reset_index(name="orders").rename(columns={"week": "Week of"})
+    order = d.groupby(d.week.dt.strftime("%d %b")).week.min().sort_values().index.tolist()
+    fig = px.bar(pb, x="city", y="orders", color="time", barmode="group", animation_frame="Week of", category_orders={"Week of": order}, color_discrete_map=COL, range_y=[0, pb.orders.max() * 1.1], title="Press play to watch each week")
+    st.plotly_chart(style(fig, 420), width="stretch", theme=None)
+    with st.expander("Night vs day side by side"): table(pd.DataFrame({n: kpis(g) for n, g in d.groupby("time")}).T.round(2), 160, True)
+
+elif page == "Unit economics":
+    section("Contribution margin", "wallet")
+    st.caption("Margin = 22% × (GMV − discount) + delivery fee − rider − ₹7 packing − night store cost (₹2,300 per store-night).")
+    hm = d.pivot_table(index="city", columns="band", values="cm", aggfunc="mean").round(1)
+    st.plotly_chart(style(px.imshow(hm, text_auto=True, aspect="auto", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Margin per order by city and hour band (₹)", labels=dict(color="₹ / order")), 330), width="stretch", theme=None)
+    n = d[d.night == 1]; a, b = st.columns(2)
+    if n.empty: a.info("No night orders in this selection.")
+    else:
+        g = n.groupby("city").cm.mean().sort_values().reset_index()
+        a.plotly_chart(style(px.bar(g, x="cm", y="city", orientation="h", text_auto=".1f", color="cm", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Margin per night order by city (₹)", labels={"cm": "₹ per order", "city": ""})), width="stretch", theme=None)
+        be = STORE_COST / n.var_cm.mean() if n.var_cm.mean() > 0 else float("nan"); sn = n.groupby(["store_id", "order_date"]).size()
+        b.markdown("#### Break-even"); b.metric("Earned per night order before store cost", f"₹{n.var_cm.mean():.1f}")
+        b.metric("Orders a store needs per night", f"{be:.0f}"); b.metric("Actual orders per store-night", f"{sn.mean():.0f}", f"{sn.mean() - be:+.0f} vs break-even")
+    with st.expander("Margin build-up (₹ per order)"): table(d.groupby("time").agg(net_revenue=("net_rev", "mean"), after_rider_packing=("var_cm", "mean"), after_store_cost=("cm", "mean")).round(1), 160, True)
+
+elif page == "Experiment":
+    section("Free delivery vs control", "flask-conical")
+    e = d[(d.night == 1) & (d.post == 1) & (d.grp != "unassigned")]
+    if e.empty: st.info("No experiment night orders here. Use 'Since launch' and clear the experiment filter.")
+    else:
+        tot = e.groupby("grp").size() / pd.Series(USERS); a, b, c3 = st.columns(3)
+        a.metric("Free delivery (night orders / user)", f"{tot.get('free_delivery', 0):.3f}"); b.metric("Control (₹25 fee)", f"{tot.get('control', 0):.3f}")
+        c3.metric("Pooled lift", f"{100 * (tot.get('free_delivery', 0) / tot.get('control', np.nan) - 1):+.1f}%")
+        wk = e.groupby(["week", "grp"]).size().unstack().fillna(0); per = pd.DataFrame({g: wk.get(g, 0) / USERS[g] for g in USERS}); per["lift"] = 100 * (per.free_delivery / per.control - 1)
+        a, b = st.columns(2)
+        a.plotly_chart(style(px.line(per[["free_delivery", "control"]].reset_index().melt("week", var_name="group", value_name="orders per user"), x="week", y="orders per user", color="group", markers=True, title="Night orders per assigned user", labels={"week": "Week starting"})), width="stretch", theme=None)
+        b.plotly_chart(style(px.bar(per.reset_index(), x="week", y="lift", text_auto=".0f", color="lift", color_continuous_scale="Purples", title="Weekly lift (%): the novelty fades", labels={"lift": "Lift (%)", "week": "Week starting"})), width="stretch", theme=None)
+        st.markdown('<div class="insight">The pooled lift looks healthy, but the weekly bars shrink toward zero: customers tried free delivery, then went back to normal.</div>', unsafe_allow_html=True)
+
+elif page == "Cities & stores":
+    section("Where night delivery pays", "map-pin")
+    n = d[d.night == 1]
+    if n.empty: st.info("No night orders in this selection.")
+    else:
+        cg = n.groupby("city").agg(orders=("gmv", "size"), margin=("cm", "mean")).reset_index(); cg["lat"] = cg.city.map(lambda c_: CITIES[c_][0]); cg["lon"] = cg.city.map(lambda c_: CITIES[c_][1])
+        a, b = st.columns([3, 2])
+        mp = px.scatter_geo(cg, lat="lat", lon="lon", size="orders", color="margin", hover_name="city", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, size_max=45, title="Night orders (size) and margin per order (colour)", scope="asia")
+        mp.update_geos(fitbounds="locations", showcountries=True, countrycolor=T["line"], landcolor=T["surface"], bgcolor="rgba(0,0,0,0)", showocean=False); a.plotly_chart(style(mp, 420), width="stretch", theme=None)
+        sn = n.groupby(["store_id", "city", "order_date"]).agg(orders=("gmv", "size"), m=("var_cm", "mean")).reset_index(); sn["profit"] = sn.orders * sn.m - STORE_COST
+        s = sn.groupby(["store_id", "city"]).agg(orders_per_night=("orders", "mean"), profit_per_night=("profit", "mean")).reset_index()
+        with b: table(s.round(1).sort_values("profit_per_night"), 420)
+        fig = px.scatter(s, x="orders_per_night", y="profit_per_night", color="city", size="orders_per_night", hover_name="store_id", title="Each night store: orders vs profit per night (₹)", labels={"orders_per_night": "Orders per night", "profit_per_night": "Profit per night (₹)"})
+        fig.add_hline(y=0, line_dash="dash", line_color=T["muted"]); st.plotly_chart(style(fig, 400), width="stretch", theme=None)
+        st.plotly_chart(style(px.sunburst(d, path=["city", "store_id"], values="gmv", color="cm", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Drill down: click a city to open its stores"), 480), width="stretch", theme=None)
+
+else:
+    section("Insights", "chart-column")
+    n, dy = d[d.night == 1], d[d.night == 0]
+    if len(n) and len(dy):
+        wc = n.groupby("city").cm.mean().sort_values()
+        st.markdown(f'<div class="insight"><b>Nights lose money:</b> ₹{n.cm.mean():.1f} per order after store cost, against ₹{dy.cm.mean():.1f} by day.</div><div class="insight"><b>Worst city:</b> {wc.index[0]} (₹{wc.iloc[0]:.1f} per night order). Best: {wc.index[-1]} (₹{wc.iloc[-1]:.1f}).</div>', unsafe_allow_html=True)
+    st.markdown('<div class="insight"><b>Recommendation:</b> end free night delivery; keep nights in Bengaluru and Mumbai at the ₹25 fee; close or consolidate Gurugram and Hyderabad; review in 4 weeks.</div>', unsafe_allow_html=True)
+    section("Order-level data", "table")
+    cols = st.multiselect("Columns", list(d.columns), default=["order_id", "order_date", "city", "band", "grp", "gmv", "cm", "on_time"]); show = d[cols or ["order_id"]]
+    table(show.head(1000), 460); st.caption(f"Showing 1,000 of {len(show):,} rows.")
+    st.download_button("Download filtered data (CSV)", to_csv(show), "zippto_filtered_orders.csv", "text/csv", icon=":material/download:", on_click=lambda: st.toast("Download started", icon="✅"))
