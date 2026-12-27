@@ -165,6 +165,22 @@ span[data-baseweb="tag"] { background: var(--p2) !important; } span[data-baseweb
 [data-testid="stMetric"] * { color: var(--ink) !important; } [data-testid="stMetricLabel"] * { color: var(--muted) !important; }
 [data-testid="stExpander"] { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; } [data-testid="stExpander"] * { color: var(--ink); }
 [data-testid="stDownloadButton"] button { background: linear-gradient(135deg,var(--p1),var(--p2)); border: 0; border-radius: 12px; } [data-testid="stDownloadButton"] button * { color: #fff !important; }
+/* Only the actual orders per store-night comparison badge. */
+.st-key-break_even_actual [data-testid="stMetricDelta"] {
+    --badge-bg:var(--surface2); --badge-ink:var(--ink);
+    background:var(--badge-bg) !important;
+}
+.st-key-break_even_actual [data-testid="stMetricDelta"]:has([data-testid="stMetricDeltaIcon-Down"]) {
+    --badge-bg:__LOSS_BG__; --badge-ink:__LOSS_TEXT__;
+}
+.st-key-break_even_actual [data-testid="stMetricDelta"]:has([data-testid="stMetricDeltaIcon-Up"]) {
+    --badge-bg:__GAIN_BG__; --badge-ink:__GAIN_TEXT__;
+}
+.st-key-break_even_actual [data-testid="stMetricDelta"],
+.st-key-break_even_actual [data-testid="stMetricDelta"] * {
+    color:var(--badge-ink) !important;
+}
+.st-key-break_even_actual [data-testid="stMetricDelta"] svg { fill:currentColor !important; }
 /* tables */
 .tblw { overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .tbl { width: 100%; border-collapse: collapse; font-size: .85rem; }
@@ -269,6 +285,11 @@ div[data-baseweb="popover"] [role="option"]:is(:hover,[aria-selected="true"]),
 .stApp [data-testid="stChatMessage"] .tblw:focus-visible { outline:2px solid var(--focus); }
 </style>"""
 for k_, v_ in {"__FOCUS__": "#BBA5FF" if dark else "#5D23AD", "__BG__": T["bg"], "__SURF__": T["surface"], "__SURF2__": T["surface2"], "__LINE__": T["line"], "__INK__": T["ink"], "__MUTED__": T["muted"]}.items(): CSS = CSS.replace(k_, v_)
+# Match the badge to the app switch, independently of Streamlit's native theme.
+loss_bg, loss_text = ("#512337", "#FFD0D9") if dark else ("#FFE8ED", "#911431")
+gain_bg, gain_text = ("#103F36", "#A4F6D7") if dark else ("#DDF8EC", "#095939")
+CSS = CSS.replace("__LOSS_BG__", loss_bg).replace("__LOSS_TEXT__", loss_text)
+CSS = CSS.replace("__GAIN_BG__", gain_bg).replace("__GAIN_TEXT__", gain_text)
 st.markdown(CSS, unsafe_allow_html=True)
 
 def table(df, height=380, index=False, *, chat_result=False):
@@ -550,7 +571,9 @@ elif page == "Unit economics":
         a.plotly_chart(style(px.bar(g, x="cm", y="city", orientation="h", text_auto=".1f", color="cm", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Margin per night order by city (₹)", labels={"cm": "₹ per order", "city": ""})), width="stretch", theme=None)
         be = np.ceil(STORE_COST / n.var_cm.mean()) if n.var_cm.mean() > 0 else float("nan"); sn = n.groupby(["store_id", "order_date"]).size()
         b.markdown("#### Break-even"); b.metric("Earned per night order before store cost", f"₹{n.var_cm.mean():.1f}")
-        b.metric("Orders a store needs per night", f"{be:.0f}"); b.metric("Actual orders per store-night", f"{sn.mean():.0f}", f"{sn.mean() - be:+.0f} vs break-even")
+        b.metric("Orders a store needs per night", f"{be:.0f}")
+        actual_card = b.container(key="break_even_actual")
+        actual_card.metric("Actual orders per store-night", f"{sn.mean():.0f}", f"{sn.mean() - be:+.0f} vs break-even")
     with st.expander("Margin build-up (₹ per order)"): table(d.groupby("time").agg(net_revenue=("net_rev", "mean"), after_rider_packing=("var_cm", "mean"), after_store_cost=("cm", "mean")).round(1), 160, True)
 
 elif page == "Experiment":
