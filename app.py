@@ -73,13 +73,24 @@ span[data-baseweb="tag"] { background: var(--p2) !important; } span[data-baseweb
 [data-testid="stSlider"] *, [data-testid="stCheckbox"] *, [data-testid="stToggle"] *, [data-testid="stRadio"] * { color: var(--ink); }
 /* metrics, expanders, tabs */
 [data-testid="stMetric"] { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
-[data-testid="stMetric"] * { color: var(--ink) !important; } [data-testid="stMetricLabel"] * { color: var(--muted) !important; }
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] * { color: var(--ink) !important; } [data-testid="stMetricLabel"] * { color: var(--muted) !important; }
+[data-testid="stMetricDelta"] { background: transparent !important; padding-left: 0 !important; font-weight: 600; }
+[data-testid="stMetricDelta"][class*="ed"] svg, [data-testid="stMetricDelta"] svg { margin-right: 2px; }
 [data-testid="stExpander"], [data-testid="stExpander"] details { background: var(--surface) !important; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 [data-testid="stExpander"] summary { background: var(--surface2) !important; }
 [data-testid="stExpander"] summary *, [data-testid="stExpander"] details * { color: var(--ink) !important; }
 [data-testid="stExpander"] summary svg { fill: var(--ink) !important; stroke: var(--ink) !important; }
 [data-testid="stExpander"] summary:hover { background: var(--line) !important; }
 [data-testid="stDownloadButton"] button { background: linear-gradient(135deg,var(--p1),var(--p2)); border: 0; border-radius: 12px; } [data-testid="stDownloadButton"] button * { color: #fff !important; }
+/* ask-the-data page: code blocks, notices, input placeholders */
+[data-testid="stCode"], [data-testid="stCode"] pre, [data-testid="stCode"] code { background: var(--surface2) !important; border-radius: 10px; }
+[data-testid="stCode"] pre, [data-testid="stCode"] code, [data-testid="stCode"] code span { color: var(--ink) !important; text-shadow: none !important; }
+[data-testid="stCode"] button { background: var(--surface) !important; border: 1px solid var(--line) !important; } [data-testid="stCode"] button svg { fill: var(--ink); stroke: var(--ink); }
+[data-testid="stAlert"] { background: var(--surface2) !important; border: 1px solid var(--line); border-left: 4px solid var(--p2); border-radius: 12px; }
+[data-testid="stAlert"] *, [data-testid="stAlert"] p { color: var(--ink) !important; }
+.stApp input::placeholder, .stApp textarea::placeholder { color: var(--muted) !important; opacity: 1; }
+[data-testid="stTextInput"] label, [data-testid="stSelectbox"] label { color: var(--ink) !important; }
+[data-testid="stToast"], [data-testid="stToast"] * { color: var(--ink) !important; } [data-testid="stToast"] { background: var(--surface) !important; border: 1px solid var(--line); }
 /* tables */
 .tblw { overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .tbl { width: 100%; border-collapse: collapse; font-size: .85rem; border: 0 !important; }
