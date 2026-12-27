@@ -74,11 +74,19 @@ span[data-baseweb="tag"] { background: var(--p2) !important; } span[data-baseweb
 /* metrics, expanders, tabs */
 [data-testid="stMetric"] { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
 [data-testid="stMetric"] * { color: var(--ink) !important; } [data-testid="stMetricLabel"] * { color: var(--muted) !important; }
-[data-testid="stExpander"] { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; } [data-testid="stExpander"] * { color: var(--ink); }
+[data-testid="stExpander"], [data-testid="stExpander"] details { background: var(--surface) !important; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+[data-testid="stExpander"] summary { background: var(--surface2) !important; }
+[data-testid="stExpander"] summary *, [data-testid="stExpander"] details * { color: var(--ink) !important; }
+[data-testid="stExpander"] summary svg { fill: var(--ink) !important; stroke: var(--ink) !important; }
+[data-testid="stExpander"] summary:hover { background: var(--line) !important; }
 [data-testid="stDownloadButton"] button { background: linear-gradient(135deg,var(--p1),var(--p2)); border: 0; border-radius: 12px; } [data-testid="stDownloadButton"] button * { color: #fff !important; }
 /* tables */
 .tblw { overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.tbl { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.tbl { width: 100%; border-collapse: collapse; font-size: .85rem; border: 0 !important; }
+.stApp .tbl, .stApp .tbl tr, .stApp .tbl th, .stApp .tbl td { border: 0 !important; background: transparent; }
+.stApp .tbl th { background: var(--surface2); border-bottom: 1px solid var(--line) !important; }
+.stApp .tbl td { border-top: 1px solid var(--line) !important; }
+.stApp .tbl th, .stApp .tbl td { border-left: 0 !important; border-right: 0 !important; }
 .tbl th { position: sticky; top: 0; background: var(--surface2); color: var(--muted); text-align: left; padding: 8px 12px; font-weight: 600; }
 .tbl td { padding: 7px 12px; border-top: 1px solid var(--line); color: var(--ink); } .tbl tr:hover td { background: rgba(135,59,235,.10); }
 /* motion + components */
@@ -101,7 +109,7 @@ st.markdown(CSS, unsafe_allow_html=True)
 
 def table(df, height=380, index=False):
     """Theme-aware HTML table (follows light/dark mode, unlike the native grid)."""
-    html = df.to_html(index=index, border=0, classes="tbl", float_format=lambda v: f"{v:,.2f}", na_rep="")
+    html = df.to_html(index=index, border=0, classes="tbl", float_format=lambda v: f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}", na_rep="")
     st.markdown(f'<div class="tblw" style="max-height:{height}px">{html}</div>', unsafe_allow_html=True)
 
 BANDC = {"1 Night 00-04": "#7C5CFF", "2 Morning 04-12": "#FFD600", "3 Afternoon 12-17": "#3B82F6", "4 Evening 17-22": "#F472B6", "5 Late 22-24": "#14B8A6"}
