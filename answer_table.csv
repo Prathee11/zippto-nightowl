@@ -1,0 +1,20 @@
+question,label,answer,sql
+1,Delivered orders,"[{""orders"": 316981}]",SELECT count(*) orders FROM orders
+2,Net GMV by city since launch,"[{""city"": ""Bengaluru"", ""net_gmv"": 32123771.74}, {""city"": ""Mumbai"", ""net_gmv"": 29164027.49}, {""city"": ""Gurugram"", ""net_gmv"": 17017372.66}, {""city"": ""Hyderabad"", ""net_gmv"": 16815852.52}]","SELECT city, round(sum(gmv-refund),2) net_gmv FROM orders WHERE post GROUP BY 1 ORDER BY 2 DESC"
+3,Night share %,"[{""pct"": 16.89}]","SELECT round(100*avg(night::INT),2) pct FROM orders WHERE post"
+4,AOV,"[{""night"": true, ""aov"": 475.08}, {""night"": false, ""aov"": 575.3}]","SELECT night, round(avg(gmv),2) aov FROM orders WHERE post GROUP BY 1 ORDER BY 1 DESC"
+5,On-time %,"[{""night"": true, ""pct"": 80.31}, {""night"": false, ""pct"": 66.58}]","SELECT night, round(100*avg(on_time),2) pct FROM fact WHERE post GROUP BY 1 ORDER BY 1 DESC"
+6,CM per order,"[{""g"": ""night"", ""n"": 29343, ""before_store"": 48.71, ""store"": 70.23, ""cm_per_order"": -21.52, ""total_cm"": -631513.0}, {""g"": ""day"", ""n"": 144383, ""before_store"": 97.17, ""store"": 0.0, ""cm_per_order"": 97.17, ""total_cm"": 14030314.0}]","SELECT * FROM (WITH v AS (SELECT 'night' g, count(*) n, sum(var_cm) v FROM fact WHERE night AND post GROUP BY 1),
+ s AS (SELECT 'night' g, sum(fixed_cost) sc FROM store_nights GROUP BY 1)
+ SELECT g, n, round(v/n,2) before_store, round(sc/n,2) store, round((v-sc)/n,2) cm_per_order, round(v-sc) total_cm FROM v JOIN s USING(g) ORDER BY cm_per_order) UNION ALL SELECT 'day',count(*),round(avg(var_cm),2),0,round(avg(var_cm),2),round(sum(var_cm)) FROM fact WHERE post AND NOT night"
+7,Worst city per night order,"[{""g"": ""Hyderabad"", ""n"": 5061, ""before_store"": 49.65, ""store"": 101.8, ""cm_per_order"": -52.14, ""total_cm"": -263896.0}, {""g"": ""Gurugram"", ""n"": 5239, ""before_store"": 47.68, ""store"": 98.34, ""cm_per_order"": -50.65, ""total_cm"": -265380.0}, {""g"": ""Mumbai"", ""n"": 8973, ""before_store"": 48.01, ""store"": 57.42, ""cm_per_order"": -9.41, ""total_cm"": -84422.0}, {""g"": ""Bengaluru"", ""n"": 10070, ""before_store"": 49.39, ""store"": 51.16, ""cm_per_order"": -1.77, ""total_cm"": -17816.0}]","WITH v AS (SELECT city g, count(*) n, sum(var_cm) v FROM fact WHERE night AND post GROUP BY 1),
+ s AS (SELECT city g, sum(fixed_cost) sc FROM store_nights GROUP BY 1)
+ SELECT g, n, round(v/n,2) before_store, round(sc/n,2) store, round((v-sc)/n,2) cm_per_order, round(v-sc) total_cm FROM v JOIN s USING(g) ORDER BY cm_per_order"
+8,Night repeat %,"[{""pct"": 85.72, ""night_customers"": 8968}]","SELECT round(100*avg((k>=2)::INT),2) pct, count(*) night_customers FROM (SELECT customer_id,count(*) k FROM orders WHERE night AND post GROUP BY 1)"
+9,Refund rate %,"[{""night"": true, ""pct"": 2.719}, {""night"": false, ""pct"": 1.81}]","SELECT night, round(100*sum(refund)/sum(gmv),3) pct FROM orders WHERE post GROUP BY 1 ORDER BY 1 DESC"
+10,Duplicate rows removed,"[{""removed"": 3702}]",SELECT (SELECT count(*) FROM std)-(SELECT count(*) FROM dedup) removed
+11,Raw UTC rows,"[{""utc_rows"": 102224}]",SELECT count(*) utc_rows FROM raw WHERE source_system='legacy_pos'
+12,Night orders per assigned user,"[{""grp"": ""control"", ""users"": 20902, ""o"": 13589, ""per_user"": 0.6501, ""lift_pct"": 0.0}, {""grp"": ""free_delivery"", ""users"": 21098, ""o"": 15754, ""per_user"": 0.7467, ""lift_pct"": 14.85}]","WITH x AS (SELECT grp, count(*) o FROM fact WHERE night AND post GROUP BY 1),
+ u AS (SELECT experiment_group grp, count(*) users FROM exp GROUP BY 1)
+ SELECT grp, users, coalesce(o,0) o, round(coalesce(o,0)*1.0/users,4) per_user,
+ round(100*((coalesce(o,0)*1.0/users)/nullif(max(CASE WHEN grp='control' THEN coalesce(o,0)*1.0/users END) OVER(),0)-1),2) lift_pct FROM u LEFT JOIN x USING(grp) ORDER BY grp"
