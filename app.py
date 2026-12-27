@@ -6,7 +6,6 @@ embed = (lambda html, height: st.iframe(html, height=height)) if hasattr(st, 'if
 
 st.set_page_config(page_title="Zippto Night Owl", page_icon="🌙", layout="wide")
 ROOT = pathlib.Path(__file__).parent; ASSETS = ROOT / "assets"
-USERS = {"free_delivery": 21098, "control": 20902}; STORE_COST = 2300
 CITIES = {"Bengaluru": (12.97, 77.59), "Mumbai": (19.07, 72.88), "Gurugram": (28.46, 77.03), "Hyderabad": (17.38, 78.48)}
 THEMES = {
     "dark": dict(bg="#0B1020", surface="#151C36", surface2="#1B2444", line="#2B3A67", ink="#F1F5FF", muted="#C1CAE1", tpl="plotly_dark", grid="#1f2a4d"),
@@ -160,6 +159,13 @@ div[data-baseweb="popover"] > div, div[data-baseweb="popover"] ul, div[data-base
 li[role="option"]:hover, li[aria-selected="true"] { background: var(--surface2) !important; }
 span[data-baseweb="tag"] { background: var(--p2) !important; } span[data-baseweb="tag"] * { color: #fff !important; }
 [data-testid="stSlider"] *, [data-testid="stCheckbox"] *, [data-testid="stToggle"] *, [data-testid="stRadio"] * { color: var(--ink); }
+[data-testid="stSidebar"] input::placeholder {
+    color:var(--muted) !important; -webkit-text-fill-color:var(--muted) !important; opacity:1 !important;
+}
+[data-testid="stSidebar"] [data-testid="stMultiSelect"] [role="group"],
+[data-testid="stSidebar"] [data-testid="stMultiSelect"] button[aria-haspopup="listbox"] {
+    background:var(--surface) !important; color:var(--ink) !important; border-color:var(--line) !important;
+}
 /* metrics, expanders, tabs */
 [data-testid="stMetric"] { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
 [data-testid="stMetric"] * { color: var(--ink) !important; } [data-testid="stMetricLabel"] * { color: var(--muted) !important; }
@@ -463,6 +469,143 @@ def render_chat():
                     st.code(item["sql"], language="sql", wrap_lines=True)
                 st.download_button("Download CSV",to_csv(df),f"zippto_answer_{i+1}.csv","text/csv",key=f"zippto_csv_{i}")
 
+# Study-level pages never inherit filters on observed orders. Preserve widget
+# values while the sidebar widgets are absent, including unfinished date ranges.
+if st.session_state.page in ("Experiment", "Ask the data"):
+    for key in list(st.session_state):
+        if key.startswith("f_"):
+            st.session_state[key] = st.session_state[key]
+
+
+def load_inference(assigned, per):
+    """Only show statistics when the rerun matches all live weekly rates."""
+    path = ROOT / "experiment_results.json"
+    if not path.exists():
+        return None
+    try:
+        packet = json.loads(path.read_text(encoding="utf-8"))
+        if packet["assigned"] != assigned:
+            return None
+        weekly = packet["weekly"]
+        if len(weekly) != len(per):
+            return None
+        for (date, rates), row in zip(per.iterrows(), weekly):
+            if pd.Timestamp(row["week"]) != date:
+                return None
+            for arm, field in [("free_delivery", "free"), ("control", "control")]:
+                if not np.isclose(row[field], rates[arm], atol=1e-10, rtol=0):
+                    return None
+            if not all(np.isfinite(row[k]) for k in ("ci_low", "ci_high")):
+                return None
+        for metric in ("night_conv", "night_orders", "night_AOV", "night_cm", "day_orders"):
+            row = packet["effects"][metric]
+            if not all(np.isfinite(row[k]) for k in ("free", "control", "diff", "ci_low", "ci_high", "p")):
+                return None
+        for value in [packet["srm_p"], packet["city_p"], packet["balance"]["tenure"]["p"]]:
+            if not np.isfinite(value):
+                return None
+        return packet
+    except (KeyError, ValueError, TypeError, OSError, OverflowError):
+        return None
+
+
+def render_experiment():
+    st.sidebar.caption("Both groups · all cities · eight launch weeks. Your order filters are saved for the other pages.")
+    section("Free delivery vs control", "flask-conical")
+    arms = ["free_delivery", "control"]
+    try:
+        groups = pd.read_csv(ROOT / "exp_users.csv").set_index("grp", verify_integrity=True)
+        size = pd.to_numeric(groups.loc[arms, "users"], errors="raise")
+        if not (np.isfinite(size) & (size > 0) & (size == size.round())).all():
+            raise ValueError("Invalid assignment counts")
+        assigned = size.astype(int).to_dict()
+    except (ValueError, KeyError, OSError, TypeError, OverflowError):
+        st.warning("Both assignment counts are required. Restore exp_users.csv to compare the groups.")
+        return
+    st.caption(f"28 Sep – 22 Nov 2026 · All cities · {assigned['free_delivery']:,} free and {assigned['control']:,} control users. Includes users with zero orders.")
+    study = raw.loc[raw.post.eq(1) & raw.night.eq(1)]
+    observed = study.groupby("grp").customer_id.nunique().reindex(arms, fill_value=0)
+    if set(study.grp.unique()) != set(arms) or (observed > size).any():
+        st.warning("The study needs complete data for both groups. Check the order export and assignment counts.")
+        return
+    weeks = pd.date_range("2026-09-28", periods=8, freq="7D", name="week")
+    counts = study.groupby(["week", "grp"]).size().unstack(fill_value=0)
+    if not counts.index.isin(weeks).all() or not weeks.isin(counts.index).all():
+        st.warning("Expected eight complete study weeks. Check the export before comparing the groups.")
+        return
+    counts = counts.reindex(index=weeks, columns=arms, fill_value=0)
+    per = counts.div(size, axis="columns")
+    total = counts.sum() / size
+    lift = 100 * (total["free_delivery"] / total["control"] - 1)
+    per["lift"] = 100 * (per.free_delivery.div(per.control.where(per.control.gt(0))) - 1)
+    packet = load_inference(assigned, per)
+    a, b, c = st.columns(3)
+    a.metric("Free delivery · night orders/user", f"{total['free_delivery']:.4f}")
+    b.metric("₹25 control · night orders/user", f"{total['control']:.4f}")
+    c.metric("Pooled lift", f"{lift:+.2f}%")
+    if packet:
+        effect = packet["effects"]["night_cm"]["diff"]
+        volume_change = "rose" if lift > 0 else "fell" if lift < 0 else "changed"
+        margin_change = "rose" if effect > 0 else "fell" if effect < 0 else "changed"
+        st.markdown(f'<div class="insight"><b>With free delivery, night orders per assigned user {volume_change} by {abs(lift):.2f}%.</b> '
+                    f'Night contribution per assigned user {margin_change} by ₹{abs(effect):.2f} before fixed store costs.</div>', unsafe_allow_html=True)
+
+    a, b = st.columns(2)
+    long = per[arms].rename(columns={"free_delivery":"Free", "control":"Control"}).reset_index()
+    long = long.melt("week", var_name="Group", value_name="Orders per user")
+    trend = px.line(long, x="week", y="Orders per user", color="Group", markers=True,
+                    title="Night orders per assigned user", labels={"week":"Week starting"})
+    valid = per.dropna(subset=["lift"]).reset_index()
+    bars = px.bar(valid, x="week", y="lift", color="lift",
+                  color_continuous_scale="Purples", title="Weekly lift in night orders (%)",
+                  labels={"lift":"Lift (%)", "week":"Week starting"})
+    bars.update_layout(coloraxis_showscale=False)
+    if packet:
+        intervals = packet["weekly"]
+        bars.update_traces(error_y=dict(type="data", array=[(w["ci_high"]-w["ci_low"])/2 for w in intervals],
+                                        color=T["muted"], thickness=1.25, width=4), textposition="outside")
+    bars.update_traces(hovertemplate="%{x|%d %b} · %{y:+.2f}%<extra></extra>")
+    for col, fig in ((a,trend), (b,bars)):
+        fig.update_xaxes(tickmode="array", tickvals=list(weeks), ticktext=weeks.strftime("%d %b").tolist(), tickangle=-35)
+        col.plotly_chart(style(fig, 370), width="stretch", theme=None)
+    if len(valid) < len(weeks):
+        st.caption("Weeks without control orders have no defined lift and are omitted from the bars.")
+    if not packet:
+        st.info("For confidence intervals, include the matching experiment_results.json from the study build.")
+        return
+    first, last = intervals[0], intervals[-1]
+    st.caption(f"Weekly lift moved from {first['lift_pct']:+.1f}% to {last['lift_pct']:+.2f}%. "
+               f"The final 95% interval spans {last['ci_low']:+.1f}% to {last['ci_high']:+.1f}%. "
+               "These weekly intervals are descriptive. The test randomized the fee, so it cannot establish whether opening at night created a habit.")
+    section("Impact of waiving the fee", "chart-column")
+    rows = []
+    for key, label, fmt, units in [
+        ("night_conv", "Night conversion", ".2%", " pp"),
+        ("night_orders", "Night orders / user", ".4f", ""),
+        ("night_AOV", "Night AOV (₹)", ".2f", ""),
+        ("night_cm", "Night contribution / user (₹)", ".2f", ""),
+        ("day_orders", "Day orders / user", ".4f", ""),
+    ]:
+        r = packet["effects"][key]
+        def delta(value):
+            return (f"{value * 100:+.2f}" if units else format(value, "+"+fmt)) + units
+        p = r["p"]
+        rows.append([label, format(r["free"],fmt), format(r["control"],fmt), delta(r["diff"]),
+                     f'{delta(r["ci_low"])} to {delta(r["ci_high"])}', "<0.001" if p < .001 else f"{p:.3f}"])
+    table(pd.DataFrame(rows, columns=["Metric","Free","Control","Difference","95% CI for difference","p-value"]))
+    st.caption("Differences are free minus control. pp means percentage points. Contribution excludes shared fixed costs. "
+               "Intervals use assigned users as the independent observations. P-values are unadjusted.")
+    with st.expander("Randomization and methods"):
+        st.write(f"Assignment split p = {packet['srm_p']:.3f}. City mix p = {packet['city_p']:.3f}. "
+                 f"Tenure differed by about three days (p = {packet['balance']['tenure']['p']:.3f}). "
+                 "Pre-launch orders and GMV showed no clear imbalance. "
+                 "The report uses Welch tests for means and the delta method for ratios such as AOV.")
+
+
+if st.session_state.page == "Experiment":
+    render_experiment()
+    st.stop()
+
 if st.session_state.page == "Ask the data":
     st.sidebar.caption("Full study · no order filters")
     render_chat()
@@ -471,13 +614,23 @@ if st.session_state.page == "Ask the data":
 RESET = {"mode": "Since launch", "city": [], "band": [], "grp": [], "hrs": (0, 23), "q": ""}
 for k_, v_ in RESET.items(): st.session_state.setdefault(f"f_{k_}", v_)
 if st.sidebar.button("Reset filters", icon=":material/restart_alt:", use_container_width=True):
+    for key in ("f_dates", "f_week"):
+        st.session_state.pop(key, None)
     for k_, v_ in RESET.items(): st.session_state[f"f_{k_}"] = v_
     st.toast("Filters reset", icon="✅"); st.rerun()
 lo, hi = raw.order_date.min().date(), raw.order_date.max().date(); launch = pd.Timestamp("2026-09-28").date()
-mode = st.sidebar.selectbox("Period", ["Since launch", "All 16 weeks", "Custom range"], key="f_mode")
+mode = st.sidebar.selectbox("Period", ["Since launch", "All 16 weeks", "Single week", "Custom range"], key="f_mode")
 if mode == "Custom range":
-    r = st.sidebar.date_input("Date range", (launch, hi), min_value=lo, max_value=hi)
-    start, end = (r[0], r[1]) if isinstance(r, tuple) and len(r) == 2 else (lo, hi)
+    r = st.sidebar.date_input("Date range", (launch, hi), min_value=lo, max_value=hi, key="f_dates")
+    if not isinstance(r, (tuple, list)) or len(r) != 2:
+        st.info("Select both dates to apply this range.")
+        st.stop()
+    start, end = r
+elif mode == "Single week":
+    weeks = pd.date_range(lo, hi, freq="W-MON").date.tolist()
+    start = st.sidebar.selectbox("Week starting", weeks, index=weeks.index(launch), key="f_week",
+                                 format_func=lambda day: day.strftime("%d %b %Y"))
+    end = min(hi, start + pd.Timedelta(days=6))
 else: start, end = (launch, hi) if mode == "Since launch" else (lo, hi)
 sel = {}
 for col, label in [("city", "City"), ("band", "Hour band"), ("grp", "Experiment group")]:
@@ -485,7 +638,7 @@ for col, label in [("city", "City"), ("band", "Hour band"), ("grp", "Experiment 
 hrs = st.sidebar.slider("Hour of day", 0, 23, key="f_hrs"); q = st.sidebar.text_input("Search order, customer or store ID", key="f_q").strip()
 
 def apply(frame, s, e):
-    f = frame[(frame.order_date.dt.date >= s) & (frame.order_date.dt.date <= e) & frame.hour.between(*hrs)]
+    f = frame[(frame.order_date >= pd.Timestamp(s)) & (frame.order_date <= pd.Timestamp(e)) & frame.hour.between(*hrs)]
     for col, v in sel.items():
         if v: f = f[f[col].isin(v)]
     if q: f = f[f.order_id.str.contains(q, case=False, regex=False, na=False) | f.customer_id.str.contains(q, case=False, regex=False, na=False) | f.store_id.str.contains(q, case=False, regex=False, na=False)]
@@ -494,11 +647,23 @@ d = apply(raw, start, end)
 st.sidebar.caption(f"{len(d):,} of {len(raw):,} orders selected")
 if d.empty: st.warning("No orders match these filters. Widen the date range or reset the filters."); st.stop()
 
+def scheduled_nights():
+    """Full fixed cost is meaningful only once per scheduled store and date."""
+    calendar = pd.read_csv(ROOT / "store_nights.csv", parse_dates=["order_date"])
+    dates = calendar.order_date.between(pd.Timestamp(start), pd.Timestamp(end))
+    cities = sel["city"] or calendar.city.unique()
+    return calendar.loc[dates & calendar.city.isin(cities)].copy()
+
+
+partial_nights = bool(q or sel["grp"] or hrs[0] > 0 or hrs[1] < 3)
+if partial_nights and d.night.eq(1).any():
+    st.caption("For a partial night or customer selection, contribution includes only the selected orders’ share of store costs.")
+
 # ---------- pages ----------
 page = st.session_state.page
 if page == "Overview":
     span = (end - start).days + 1
-    prev = apply(raw, start - pd.Timedelta(days=span), start - pd.Timedelta(days=1)) if mode != "All 16 weeks" else raw.iloc[0:0]
+    prev = apply(raw, start - pd.Timedelta(days=span), start - pd.Timedelta(days=1)) if start - pd.Timedelta(days=span) >= lo else raw.iloc[0:0]
     # ---------- hero ----------
     banner = img64("hero_banner")
     if banner:   # custom Zippto banner artwork (replace assets/images/hero_banner.png to change it)
@@ -538,6 +703,7 @@ if page == "Overview":
      const t0=performance.now();(function f(t){{const p=Math.min((t-t0)/1100,1),s=1-Math.pow(1-p,3);n.textContent=fmt(c.value*s,c.dec);if(p<1)requestAnimationFrame(f)}})(t0)}});
     </script>""", 300)
 
+    st.caption("Repeat rate counts customers with two or more orders in the selection. Choose the night band for night repeat.")
     section("Orders and trends", "chart-line")
     metric = st.selectbox("Trend metric", ["Orders", "GMV (₹)", "Margin per order (₹)", "AOV (₹)"], key="trend")
     w = d.groupby(["week", "time"]).agg(Orders=("gmv", "size"), **{"GMV (₹)": ("gmv", "sum"), "Margin per order (₹)": ("cm", "mean"), "AOV (₹)": ("gmv", "mean")}).reset_index()
@@ -551,7 +717,7 @@ if page == "Overview":
     a, b = st.columns(2)
     h = d.groupby(["hour", "time"]).size().reset_index(name="orders")
     a.plotly_chart(style(px.bar(h, x="hour", y="orders", color="time", color_discrete_map=COL, title="Orders by hour of day", labels={"hour": "Hour (IST)"})), width="stretch", theme=None)
-    b.plotly_chart(style(px.histogram(d[d.gmv < d.gmv.quantile(.99)], x="gmv", color="time", nbins=40, barmode="overlay", opacity=.7, color_discrete_map=COL, title="Order value distribution", labels={"gmv": "Order value (₹)"})), width="stretch", theme=None)
+    b.plotly_chart(style(px.histogram(d[d.gmv <= d.gmv.quantile(.99)], x="gmv", color="time", nbins=40, barmode="overlay", opacity=.7, color_discrete_map=COL, title="Order value distribution", labels={"gmv": "Order value (₹)"})), width="stretch", theme=None)
     section("Playback: orders by city, week by week", "truck")
     pb = d.groupby([d.week.dt.strftime("%d %b"), "city", "time"]).size().reset_index(name="orders").rename(columns={"week": "Week of"})
     order = d.groupby(d.week.dt.strftime("%d %b")).week.min().sort_values().index.tolist()
@@ -569,26 +735,27 @@ elif page == "Unit economics":
     else:
         g = n.groupby("city").cm.mean().sort_values().reset_index()
         a.plotly_chart(style(px.bar(g, x="cm", y="city", orientation="h", text_auto=".1f", color="cm", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Margin per night order by city (₹)", labels={"cm": "₹ per order", "city": ""})), width="stretch", theme=None)
-        be = np.ceil(STORE_COST / n.var_cm.mean()) if n.var_cm.mean() > 0 else float("nan"); sn = n.groupby(["store_id", "order_date"]).size()
-        b.markdown("#### Break-even"); b.metric("Earned per night order before store cost", f"₹{n.var_cm.mean():.1f}")
-        b.metric("Orders a store needs per night", f"{be:.0f}")
-        actual_card = b.container(key="break_even_actual")
-        actual_card.metric("Actual orders per store-night", f"{sn.mean():.0f}", f"{sn.mean() - be:+.0f} vs break-even")
+        if partial_nights:
+            b.markdown("#### Selected orders")
+            b.metric("Night orders", f"{len(n):,}")
+            b.metric("Contribution per order", f"₹{n.cm.mean():+.2f}")
+            b.caption("Break-even requires all orders during 00:00–04:00. Clear group and ID filters and include all four night hours.")
+        else:
+            calendar = scheduled_nights()
+            total_orders = calendar.orders.sum()
+            earned = calendar.variable_margin.sum() / total_orders if total_orders else 0
+            actual = calendar.orders.mean()
+            b.markdown("#### Break-even")
+            if calendar.empty or not total_orders:
+                b.info("No matching store-nights with deliveries.")
+            else:
+                b.metric("Earned per night order before store cost", f"₹{earned:.1f}")
+                needed = int(np.ceil(calendar.fixed_cost.mean()/earned)) if earned > 0 else None
+                b.metric("Orders a store needs per night", str(needed) if needed else "Unreachable")
+                delta = f"{actual - needed:+.0f} vs break-even" if needed else None
+                actual_card = b.container(key="break_even_actual")
+                actual_card.metric("Actual orders per store-night", f"{actual:.0f}", delta)
     with st.expander("Margin build-up (₹ per order)"): table(d.groupby("time").agg(net_revenue=("net_rev", "mean"), after_rider_packing=("var_cm", "mean"), after_store_cost=("cm", "mean")).round(1), 160, True)
-
-elif page == "Experiment":
-    section("Free delivery vs control", "flask-conical")
-    e = d[(d.night == 1) & (d.post == 1) & (d.grp != "unassigned")]
-    if e.empty: st.info("No experiment night orders here. Use 'Since launch' and clear the experiment filter.")
-    else:
-        tot = e.groupby("grp").size() / pd.Series(USERS); a, b, c3 = st.columns(3)
-        a.metric("Free delivery (night orders / user)", f"{tot.get('free_delivery', 0):.3f}"); b.metric("Control (₹25 fee)", f"{tot.get('control', 0):.3f}")
-        c3.metric("Pooled lift", f"{100 * (tot.get('free_delivery', 0) / tot.get('control', np.nan) - 1):+.1f}%")
-        wk = e.groupby(["week", "grp"]).size().unstack().fillna(0); per = pd.DataFrame({g: wk.get(g, 0) / USERS[g] for g in USERS}); per["lift"] = 100 * (per.free_delivery / per.control - 1)
-        a, b = st.columns(2)
-        a.plotly_chart(style(px.line(per[["free_delivery", "control"]].reset_index().melt("week", var_name="group", value_name="orders per user"), x="week", y="orders per user", color="group", markers=True, title="Night orders per assigned user", labels={"week": "Week starting"})), width="stretch", theme=None)
-        b.plotly_chart(style(px.bar(per.reset_index(), x="week", y="lift", text_auto=".0f", color="lift", color_continuous_scale="Purples", title="Weekly lift (%): the novelty fades", labels={"lift": "Lift (%)", "week": "Week starting"})), width="stretch", theme=None)
-        st.markdown('<div class="insight">The pooled lift looks healthy, but the weekly bars shrink toward zero: customers tried free delivery, then went back to normal.</div>', unsafe_allow_html=True)
 
 elif page == "Cities & stores":
     section("Where night delivery pays", "map-pin")
@@ -599,21 +766,35 @@ elif page == "Cities & stores":
         a, b = st.columns([3, 2])
         mp = px.scatter_geo(cg, lat="lat", lon="lon", size="orders", color="margin", hover_name="city", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, size_max=45, title="Night orders (size) and margin per order (colour)", scope="asia")
         mp.update_geos(fitbounds="locations", showcountries=True, countrycolor=T["line"], landcolor=T["surface"], bgcolor="rgba(0,0,0,0)", showocean=False); a.plotly_chart(style(mp, 420), width="stretch", theme=None)
-        sn = n.groupby(["store_id", "city", "order_date"]).agg(orders=("gmv", "size"), m=("var_cm", "mean")).reset_index(); sn["profit"] = sn.orders * sn.m - STORE_COST
+        if partial_nights:
+            sn = n.groupby(["store_id", "city", "order_date"], as_index=False).agg(orders=("gmv","size"), profit=("cm","sum"))
+            st.caption("Store averages cover nights with matching orders. Each selected order retains its original allocation of fixed costs.")
+        else:
+            sn = scheduled_nights().rename(columns={"contribution":"profit"})
         s = sn.groupby(["store_id", "city"]).agg(orders_per_night=("orders", "mean"), profit_per_night=("profit", "mean")).reset_index()
-        with b: table(s.round(1).sort_values("profit_per_night"), 420)
-        fig = px.scatter(s, x="orders_per_night", y="profit_per_night", color="city", size="orders_per_night", hover_name="store_id", title="Each night store: orders vs profit per night (₹)", labels={"orders_per_night": "Orders per night", "profit_per_night": "Profit per night (₹)"})
+        with b:
+            short = s.sort_values("profit_per_night").rename(columns={"store_id":"Store","city":"City","orders_per_night":"Orders/night","profit_per_night":"CM/night (₹)"})
+            table(short.round(1), 420)
+        fig = px.scatter(s, x="orders_per_night", y="profit_per_night", color="city", size="orders_per_night", hover_name="store_id", title="Orders and contribution per store-night (₹)", labels={"orders_per_night": "Orders per night", "profit_per_night": "Contribution per night (₹)"})
         fig.add_hline(y=0, line_dash="dash", line_color=T["muted"]); st.plotly_chart(style(fig, 400), width="stretch", theme=None)
-        st.plotly_chart(style(px.sunburst(d, path=["city", "store_id"], values="gmv", color="cm", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Drill down: click a city to open its stores"), 480), width="stretch", theme=None)
+        st.plotly_chart(style(px.sunburst(n, path=["city", "store_id"], values="gmv", color="cm", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Night GMV by store · choose a city to drill down"), 480), width="stretch", theme=None)
 
 else:
     section("Insights", "chart-column")
     n, dy = d[d.night == 1], d[d.night == 0]
-    if len(n) and len(dy):
+    if len(n):
         wc = n.groupby("city").cm.mean().sort_values()
-        st.markdown(f'<div class="insight"><b>Nights lose money:</b> ₹{n.cm.mean():.1f} per order after store cost, against ₹{dy.cm.mean():.1f} by day.</div><div class="insight"><b>Worst city:</b> {wc.index[0]} (₹{wc.iloc[0]:.1f} per night order). Best: {wc.index[-1]} (₹{wc.iloc[-1]:.1f}).</div>', unsafe_allow_html=True)
-    st.markdown('<div class="insight"><b>Recommendation:</b> end free night delivery; keep nights in Bengaluru and Mumbai at the ₹25 fee; close or consolidate Gurugram and Hyderabad; review in 4 weeks.</div>', unsafe_allow_html=True)
+        msg = f"Night contribution per order is ₹{n.cm.mean():+.2f} after allocated store costs."
+        if len(dy):
+            msg += f" Day contribution is ₹{dy.cm.mean():+.2f} per order."
+        if len(wc)>1:
+            msg += f" Lowest is {wc.index[0]} (₹{wc.iloc[0]:+.2f}). Highest is {wc.index[-1]} (₹{wc.iloc[-1]:+.2f})."
+        st.markdown(f'<div class="insight">{msg}</div>', unsafe_allow_html=True)
+    else:
+        st.info("No night orders in this selection.")
+    if start == launch and end == hi and not any(sel.values()) and not q and hrs == (0,23):
+        st.markdown('<div class="insight"><b>Eight-week recommendation</b> · End the blanket waiver. Retain paid nights in Bengaluru, test Mumbai for four weeks and evaluate consolidation in Gurugram and Hyderabad.</div>', unsafe_allow_html=True)
     section("Order-level data", "table")
     cols = st.multiselect("Columns", list(d.columns), default=["order_id", "order_date", "city", "band", "grp", "gmv", "cm", "on_time"]); show = d[cols or ["order_id"]]
-    table(show.head(1000), 460); st.caption(f"Showing 1,000 of {len(show):,} rows.")
+    table(show.head(1000), 460); st.caption(f"Showing {min(len(show),1000):,} of {len(show):,} rows.")
     st.download_button("Download filtered data (CSV)", to_csv(show), "zippto_filtered_orders.csv", "text/csv", icon=":material/download:", on_click=lambda: st.toast("Download started", icon="✅"))
