@@ -1,5 +1,5 @@
 """Ask-the-data helpers: ready-made questions, SQL safety checks, optional Gemini text-to-SQL."""
-import json, re, urllib.request
+import json, re, urllib.error, urllib.request
 import duckdb, pandas as pd
 
 TABLES = {"orders": "one row per delivered order", "exp_users": "assigned users per experiment group", "quality": "data-cleaning counts"}
@@ -59,15 +59,42 @@ def closest(text: str):
     t = (text or "").lower(); scores = [(sum(k in t for k in q["kw"]), q["id"]) for q in Q]; best = max(scores)
     return QUESTIONS[best[1]] if best[0] > 0 else None
 
-def gemini_sql(question: str, key: str, models=("gemini-2.5-flash", "gemini-2.0-flash")) -> str:
+API = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_MODELS = ("gemini-2.5-flash", "gemini-2.0-flash")
+def _http(url, key, body=None):
+    req = urllib.request.Request(url, method="POST" if body is not None else "GET", data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try: return json.load(urllib.request.urlopen(req, timeout=25))
+    except urllib.error.HTTPError as e:
+        try: msg = json.loads(e.read().decode())["error"]["message"]
+        except Exception: msg = str(e.reason)
+        err = RuntimeError(f"Google replied {e.code}: {msg[:220]}"); err.code = e.code; raise err
+    except Exception as e: raise RuntimeError(f"Could not reach Google ({type(e).__name__}).")
+
+def list_flash_models(key):
+    """Ask Google which text models this key can use; newest Flash models first."""
+    out = _http(f"{API}/models?pageSize=200", key); names = []
+    for m in out.get("models", []):
+        n = m.get("name", "").replace("models/", "")
+        if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in n and not re.search(r"tts|image|live|audio|embed|vision|preview-\d|exp", n): names.append(n)
+    return sorted(names, key=lambda n: ("lite" in n, [-ord(c) for c in n]))   # newest first, "lite" last
+
+def gemini_sql(question: str, key: str, models=DEFAULT_MODELS) -> str:
     prompt = f"You write DuckDB SQL for an analytics table. Return ONLY one SELECT query, no explanation, no markdown.\n{SCHEMA}\nQuestion: {question}"
-    last = None
+    body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0}}
+    errors, tried = [], []
+    def attempt(m):
+        tried.append(m)
+        out = _http(f"{API}/models/{m}:generateContent", key, body)
+        return re.sub(r"^```(?:sql)?|```$", "", out["candidates"][0]["content"]["parts"][0]["text"].strip(), flags=re.M).strip()
     for m in models:
-        try:
-            req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent", method="POST",
-                data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0}}).encode(),
-                headers={"Content-Type": "application/json", "x-goog-api-key": key})
-            out = json.load(urllib.request.urlopen(req, timeout=25))
-            return re.sub(r"^```(?:sql)?|```$", "", out["candidates"][0]["content"]["parts"][0]["text"].strip(), flags=re.M).strip()
-        except Exception as e: last = e
-    raise RuntimeError(f"The AI service is unavailable ({type(last).__name__}).")
+        try: return attempt(m)
+        except Exception as e:
+            errors.append(str(e))
+            if getattr(e, "code", None) in (400, 401, 403) and "API key" in str(e): raise
+    try:                                   # the default model names may be retired: discover current ones
+        for m in [x for x in list_flash_models(key) if x not in tried][:3]:
+            try: return attempt(m)
+            except Exception as e: errors.append(str(e))
+    except Exception as e: errors.append(str(e))
+    raise RuntimeError(" | ".join(dict.fromkeys(errors))[:400] or "The AI service did not answer.")
