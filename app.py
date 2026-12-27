@@ -2,6 +2,7 @@
 import base64, json, pathlib, time
 import numpy as np, pandas as pd, plotly.express as px, plotly.graph_objects as go
 import streamlit as st, streamlit.components.v1 as components
+import chat
 embed = (lambda html, height: st.iframe(html, height=height)) if hasattr(st, 'iframe') else (lambda html, height: components.html(html, height=height))
 
 st.set_page_config(page_title="Zippto Night Owl", page_icon="🌙", layout="wide")
@@ -123,7 +124,7 @@ if "loaded" not in st.session_state:
 # ---------- sidebar: navigation + filters ----------
 st.sidebar.markdown(f'<div class="sec" style="margin-top:0">{icon("moon", ACC["night"], 24)} Zippto Night Owl</div>', unsafe_allow_html=True)
 NAV = [("Overview", ":material/dashboard:"), ("Unit economics", ":material/payments:"), ("Experiment", ":material/science:"),
-       ("Cities & stores", ":material/storefront:"), ("Data explorer", ":material/table_view:")]
+       ("Cities & stores", ":material/storefront:"), ("Ask the data", ":material/chat:"), ("Data explorer", ":material/table_view:")]
 for name, ic in NAV:
     if st.sidebar.button(name, icon=ic, use_container_width=True, type="primary" if st.session_state.page == name else "secondary", key=f"nav_{name}"):
         st.session_state.page = name; st.rerun()
@@ -264,6 +265,46 @@ elif page == "Cities & stores":
         fig = px.scatter(s, x="orders_per_night", y="profit_per_night", color="city", size="orders_per_night", hover_name="store_id", title="Each night store: orders vs profit per night (₹)", labels={"orders_per_night": "Orders per night", "profit_per_night": "Profit per night (₹)"})
         fig.add_hline(y=0, line_dash="dash", line_color=T["muted"]); st.plotly_chart(style(fig, 400), width="stretch", theme=None)
         st.plotly_chart(style(px.sunburst(d, path=["city", "store_id"], values="gmv", color="cm", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Drill down: click a city to open its stores"), 480), width="stretch", theme=None)
+
+elif page == "Ask the data":
+    section("Ask the data", "chart-column")
+    st.caption("Pick a ready-made question, or type your own. Answers use the full dataset (not the sidebar filters), and every answer shows the SQL behind it.")
+    @st.cache_resource(show_spinner=False)
+    def get_con():
+        return chat.connect(raw, pd.read_csv(ROOT / "exp_users.csv"), pd.read_csv(ROOT / "quality.csv"))
+    con = get_con()
+    def show_result(df, say=None, sql=""):
+        if say: st.markdown(f'<div class="insight">{say}</div>', unsafe_allow_html=True)
+        txt = [c_ for c_ in df.columns if df[c_].dtype == object or "date" in str(df[c_].dtype)]; num = [c_ for c_ in df.columns if pd.api.types.is_numeric_dtype(df[c_])]
+        if len(txt) == 1 and len(num) >= 1 and 2 <= len(df) <= 40:
+            f = px.bar(df, x=txt[0], y=num[-1], text_auto=".2f", color_discrete_sequence=[ACC["night"]], title=f"{num[-1].replace('_', ' ')} by {txt[0]}")
+            f.add_hline(y=0, line_color=T["muted"], line_width=1); st.plotly_chart(style(f, 330), width="stretch", theme=None)
+        table(df, 330)
+        with st.expander("Show the SQL", expanded=True): st.code(sql, language="sql")
+        st.download_button("Download this result (CSV)", to_csv(df), "answer.csv", "text/csv", icon=":material/download:", key=f"dl_{abs(hash(sql))}")
+    st.markdown("#### 1. Ready-made questions")
+    qid = st.selectbox("Question", list(chat.QUESTIONS), format_func=lambda i: chat.QUESTIONS[i]["label"], key="qsel")
+    qq = chat.QUESTIONS[qid]; res = chat.run(con, qq["sql"]); show_result(res, qq["say"](res), qq["sql"])
+    st.markdown("#### 2. Type your own question")
+    try: gkey = st.secrets.get("GEMINI_API_KEY", "")
+    except Exception: gkey = ""
+    st.caption("AI mode is on: a free Gemini model writes the SQL, which is checked (one read-only SELECT) before it runs." if gkey else "AI mode is off (no API key set), so typed questions are matched to the closest ready-made question.")
+    user_q = st.text_input("Your question", placeholder="e.g. Which store has the worst night margin?", key="uq")
+    if st.button("Ask", icon=":material/send:") and user_q.strip():
+        st.session_state["n_ai"] = st.session_state.get("n_ai", 0) + 1
+        sql, err = "", ""
+        if gkey and st.session_state["n_ai"] <= 15:
+            try: sql = chat.validate_sql(chat.gemini_sql(user_q, gkey))
+            except Exception as e: err = str(e)
+        elif gkey: err = "Question limit reached for this session (15)."
+        if sql:
+            try: out = chat.run(con, sql); show_result(out, f"The AI wrote this query; it returned {len(out)} row(s). Check the SQL below before relying on it.", sql)
+            except Exception as e: st.error(f"The generated query did not run: {e}")
+        else:
+            m = chat.closest(user_q)
+            if err: st.warning(f"{err} Showing the closest ready-made question instead.")
+            if m: out = chat.run(con, m["sql"]); st.info(f"Closest ready-made question: {m['label']}"); show_result(out, m["say"](out), m["sql"])
+            else: st.info("I could not match that to a ready-made question. Try words like margin, city, refund, on-time, repeat, experiment or break-even.")
 
 else:
     section("Insights", "chart-column")
