@@ -39,6 +39,8 @@ def load() -> pd.DataFrame:
     d["week"] = d.order_date.dt.to_period("W-SUN").dt.start_time
     return d
 
+def inr1(x): return ("−" if x < 0 else "") + f"₹{abs(x):.1f}"
+
 def kpis(x: pd.DataFrame) -> dict:
     if x.empty: return {}
     per = x.groupby("customer_id").size()
@@ -54,7 +56,7 @@ CSS = """<style>
 :root { --bg:__BG__; --surface:__SURF__; --surface2:__SURF2__; --line:__LINE__; --ink:__INK__; --muted:__MUTED__; --p1:#5420A8; --p2:#873BEB; --yel:#FFD600; }
 .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] { background: var(--bg); color: var(--ink); font-family: Inter, 'Segoe UI', sans-serif; }
 header[data-testid="stHeader"] { background: var(--bg); } header[data-testid="stHeader"] * { color: var(--ink) !important; }
-.block-container { padding: 1.2rem 2rem 3rem; max-width: 1450px; }
+.block-container { padding: 4rem 2rem 3rem; max-width: 1450px; }
 section[data-testid="stSidebar"] { background: var(--surface); border-right: 1px solid var(--line); }
 .stApp h1,.stApp h2,.stApp h3,.stApp h4,.stApp p,.stApp label,.stApp li,.stApp span,.stApp small,[data-testid="stCaptionContainer"],[data-testid="stWidgetLabel"] * { color: var(--ink); }
 [data-testid="stCaptionContainer"] * { color: var(--muted); }
@@ -65,11 +67,11 @@ section[data-testid="stSidebar"] { background: var(--surface); border-right: 1px
 .stApp [data-testid="stBaseButton-primary"] * { color: #fff !important; }
 .stApp [data-testid^="stBaseButton"]:hover { transform: translateY(-1px); border-color: var(--p2); box-shadow: 0 6px 14px rgba(0,0,0,.2); }
 /* inputs, dropdowns, popovers */
-.stApp div[data-baseweb="select"] > div, .stApp div[data-baseweb="input"], .stApp div[data-baseweb="base-input"], .stApp input, .stApp textarea { background: var(--surface) !important; color: var(--ink) !important; border-color: var(--line) !important; }
+.stApp div[data-baseweb="select"], .stApp div[data-baseweb="select"] > div, .stApp div[data-baseweb="select"] > div > div, .stApp div[data-baseweb="input"], .stApp div[data-baseweb="base-input"], .stApp input, .stApp textarea { background: var(--surface) !important; color: var(--ink) !important; border-color: var(--line) !important; }
 .stApp div[data-baseweb="select"] * { color: var(--ink); } .stApp div[data-baseweb="select"] svg { fill: var(--ink); }
 div[data-baseweb="popover"] > div, div[data-baseweb="popover"] ul, div[data-baseweb="calendar"], div[data-baseweb="calendar"] * { background: var(--surface) !important; color: var(--ink) !important; }
 li[role="option"]:hover, li[aria-selected="true"] { background: var(--surface2) !important; }
-span[data-baseweb="tag"] { background: var(--p2) !important; } span[data-baseweb="tag"] * { color: #fff !important; }
+[data-baseweb="tag"] { background: var(--p2) !important; } [data-baseweb="tag"] * { color: #fff !important; }
 [data-testid="stSlider"] *, [data-testid="stCheckbox"] *, [data-testid="stToggle"] *, [data-testid="stRadio"] * { color: var(--ink); }
 /* metrics, expanders, tabs */
 [data-testid="stMetric"] { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: 0 4px 12px rgba(0,0,0,.08); }
@@ -96,7 +98,7 @@ span[data-baseweb="tag"] { background: var(--p2) !important; } span[data-baseweb
 .tbl { width: 100%; border-collapse: collapse; font-size: .85rem; border: 0 !important; }
 .stApp .tbl, .stApp .tbl tr, .stApp .tbl th, .stApp .tbl td { border: 0 !important; background: transparent; }
 .stApp .tbl th { background: var(--surface2); border-bottom: 1px solid var(--line) !important; }
-.stApp .tbl td { border-top: 1px solid var(--line) !important; }
+.stApp .tbl td { border-top: 1px solid var(--line) !important; white-space: nowrap; }
 .stApp .tbl th, .stApp .tbl td { border-left: 0 !important; border-right: 0 !important; }
 .tbl th { position: sticky; top: 0; background: var(--surface2); color: var(--muted); text-align: left; padding: 8px 12px; font-weight: 600; }
 .tbl td { padding: 7px 12px; border-top: 1px solid var(--line); color: var(--ink); } .tbl tr:hover td { background: rgba(135,59,235,.10); }
@@ -119,9 +121,14 @@ for k_, v_ in {"__BG__": T["bg"], "__SURF__": T["surface"], "__SURF2__": T["surf
 st.markdown(CSS, unsafe_allow_html=True)
 
 def table(df, height=380, index=False):
-    """Theme-aware HTML table (follows light/dark mode, unlike the native grid)."""
-    html = df.to_html(index=index, border=0, classes="tbl", float_format=lambda v: f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}", na_rep="")
-    st.markdown(f'<div class="tblw" style="max-height:{height}px">{html}</div>', unsafe_allow_html=True)
+    """Theme-aware HTML table (follows light/dark mode). Numbers are formatted per column."""
+    d_ = df.copy()
+    for c_ in d_.columns:
+        col = d_[c_]
+        if pd.api.types.is_numeric_dtype(col) and not pd.api.types.is_bool_dtype(col):
+            whole = bool((col.dropna() % 1 == 0).all())
+            d_[c_] = col.map(lambda v: "" if pd.isna(v) else (f"{v:,.0f}" if whole else f"{v:,.2f}"))
+    st.markdown(f'<div class="tblw" style="max-height:{height}px">{d_.to_html(index=index, border=0, classes="tbl", na_rep="")}</div>', unsafe_allow_html=True)
 
 BANDC = {"1 Night 00-04": "#7C5CFF", "2 Morning 04-12": "#FFD600", "3 Afternoon 12-17": "#3B82F6", "4 Evening 17-22": "#F472B6", "5 Late 22-24": "#14B8A6"}
 
@@ -205,7 +212,7 @@ embed(f"""<style>
 @keyframes in{{to{{opacity:1;transform:none}}}} @media (prefers-reduced-motion:reduce){{.c{{animation:none;opacity:1;transform:none}}}}
 </style><div class="g" id="g"></div><script>
 const C={json.dumps(cards)};const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const fmt=(v,d)=>v.toLocaleString('en-IN',{{minimumFractionDigits:d,maximumFractionDigits:d}});
+const fmt=(v,d)=>v.toLocaleString('en-US',{{minimumFractionDigits:d,maximumFractionDigits:d}});
 C.forEach((c,i)=>{{const e=document.createElement('div');e.className='c';e.style.animationDelay=(i*80)+'ms';
  let ch=c.change===null?'<span class="na">no earlier period</span>':`<span style="color:${{c.change>=0?'#16A34A':'#E5484D'}}">${{c.change>=0?'▲':'▼'}} ${{Math.abs(c.change).toFixed(1)}}%</span> <span class="na">vs previous</span>`;
  e.innerHTML=`<div class="top">${{c.label}}<div class="ic" style="background:${{c.color}}22">${{c.svg}}</div></div><div class="v">${{c.pre}}<span class="n">0</span>${{c.suf}}</div><div class="d">${{ch}}</div>`;
@@ -261,12 +268,12 @@ elif page == "Experiment":
     if e.empty: st.info("No experiment night orders here. Use 'Since launch' and clear the experiment filter.")
     else:
         tot = e.groupby("grp").size() / pd.Series(USERS); a, b, c3 = st.columns(3)
-        a.metric("Free delivery (night orders / user)", f"{tot.get('free_delivery', 0):.3f}"); b.metric("Control (₹25 fee)", f"{tot.get('control', 0):.3f}")
+        a.metric("Free delivery", f"{tot.get('free_delivery', 0):.3f}"); b.metric("Control", f"{tot.get('control', 0):.3f}")
         c3.metric("Pooled lift", f"{100 * (tot.get('free_delivery', 0) / tot.get('control', np.nan) - 1):+.1f}%")
         wk = e.groupby(["week", "grp"]).size().unstack().fillna(0); per = pd.DataFrame({g: wk.get(g, 0) / USERS[g] for g in USERS}); per["lift"] = 100 * (per.free_delivery / per.control - 1)
         a, b = st.columns(2)
-        a.plotly_chart(style(px.line(per[["free_delivery", "control"]].reset_index().melt("week", var_name="group", value_name="orders per user"), x="week", y="orders per user", color="group", markers=True, title="Night orders per assigned user", labels={"week": "Week starting"})), width="stretch", theme=None)
-        b.plotly_chart(style(px.bar(per.reset_index(), x="week", y="lift", text_auto=".0f", color="lift", color_continuous_scale="Purples", title="Weekly lift (%): the novelty fades", labels={"lift": "Lift (%)", "week": "Week starting"})), width="stretch", theme=None)
+        a.plotly_chart(style(px.line(per[["free_delivery", "control"]].reset_index().melt("week", var_name="group", value_name="orders per user"), x="week", y="orders per user", color="group", markers=True, color_discrete_map={"free_delivery": "#873BEB", "control": "#9AA4B2"}, title="Night orders per assigned user", labels={"week": "Week starting"})), width="stretch", theme=None)
+        b.plotly_chart(style(px.bar(per.reset_index(), x="week", y="lift", text_auto=".0f", color_discrete_sequence=["#873BEB"], title="Weekly lift (%): the novelty fades", labels={"lift": "Lift (%)", "week": "Week starting"})), width="stretch", theme=None)
         st.markdown('<div class="insight">The pooled lift looks healthy, but the weekly bars shrink toward zero: customers tried free delivery, then went back to normal.</div>', unsafe_allow_html=True)
 
 elif page == "Cities & stores":
@@ -276,8 +283,8 @@ elif page == "Cities & stores":
     else:
         cg = n.groupby("city").agg(orders=("gmv", "size"), margin=("cm", "mean")).reset_index(); cg["lat"] = cg.city.map(lambda c_: CITIES[c_][0]); cg["lon"] = cg.city.map(lambda c_: CITIES[c_][1])
         a, b = st.columns([3, 2])
-        mp = px.scatter_geo(cg, lat="lat", lon="lon", size="orders", color="margin", hover_name="city", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, size_max=45, title="Night orders (size) and margin per order (colour)", scope="asia")
-        mp.update_geos(fitbounds="locations", showcountries=True, countrycolor=T["line"], landcolor=T["surface"], bgcolor="rgba(0,0,0,0)", showocean=False); a.plotly_chart(style(mp, 420), width="stretch", theme=None)
+        mp = px.scatter_geo(cg, lat="lat", lon="lon", size="orders", color="margin", hover_name="city", text="city", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, size_max=45, title="Night orders (size) and margin per order (colour)", scope="asia")
+        mp.update_geos(fitbounds="locations", showcountries=True, countrycolor=T["line"], landcolor=T["surface"], bgcolor="rgba(0,0,0,0)", showocean=False); mp.update_traces(textposition="top center", textfont=dict(color=T["ink"], size=12)); a.plotly_chart(style(mp, 420), width="stretch", theme=None)
         sn = n.groupby(["store_id", "city", "order_date"]).agg(orders=("gmv", "size"), m=("var_cm", "mean")).reset_index(); sn["profit"] = sn.orders * sn.m - STORE_COST
         s = sn.groupby(["store_id", "city"]).agg(orders_per_night=("orders", "mean"), profit_per_night=("profit", "mean")).reset_index()
         with b: table(s.round(1).sort_values("profit_per_night"), 420)
@@ -330,7 +337,7 @@ else:
     n, dy = d[d.night == 1], d[d.night == 0]
     if len(n) and len(dy):
         wc = n.groupby("city").cm.mean().sort_values()
-        st.markdown(f'<div class="insight"><b>Nights lose money:</b> ₹{n.cm.mean():.1f} per order after store cost, against ₹{dy.cm.mean():.1f} by day.</div><div class="insight"><b>Worst city:</b> {wc.index[0]} (₹{wc.iloc[0]:.1f} per night order). Best: {wc.index[-1]} (₹{wc.iloc[-1]:.1f}).</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="insight"><b>Nights lose money:</b> {inr1(n.cm.mean())} per order after store cost, against {inr1(dy.cm.mean())} by day.</div><div class="insight"><b>Worst city:</b> {wc.index[0]} ({inr1(wc.iloc[0])} per night order). Best: {wc.index[-1]} ({inr1(wc.iloc[-1])}).</div>', unsafe_allow_html=True)
     st.markdown('<div class="insight"><b>Recommendation:</b> end free night delivery; keep nights in Bengaluru and Mumbai at the ₹25 fee; close or consolidate Gurugram and Hyderabad; review in 4 weeks.</div>', unsafe_allow_html=True)
     section("Order-level data", "table")
     cols = st.multiselect("Columns", list(d.columns), default=["order_id", "order_date", "city", "band", "grp", "gmv", "cm", "on_time"]); show = d[cols or ["order_id"]]
