@@ -123,11 +123,154 @@ if "loaded" not in st.session_state:
 # ---------- sidebar: navigation + filters ----------
 st.sidebar.markdown(f'<div class="sec" style="margin-top:0">{icon("moon", ACC["night"], 24)} Zippto Night Owl</div>', unsafe_allow_html=True)
 NAV = [("Overview", ":material/dashboard:"), ("Unit economics", ":material/payments:"), ("Experiment", ":material/science:"),
-       ("Cities & stores", ":material/storefront:"), ("Data explorer", ":material/table_view:")]
+       ("Cities & stores", ":material/storefront:"), ("Ask the data", ":material/chat:"), ("Data explorer", ":material/table_view:")]
 for name, ic in NAV:
     if st.sidebar.button(name, icon=ic, use_container_width=True, type="primary" if st.session_state.page == name else "secondary", key=f"nav_{name}"):
         st.session_state.page = name; st.rerun()
 st.sidebar.markdown("---")
+def render_chat():
+    """Session-local question history. Verified answers run without a model key."""
+    import re
+    import os
+
+    st.title("Ask the data")
+    st.caption("Full study · 16 weeks of delivered orders · IST · launch on 28 September 2026. Order filters do not apply here.")
+    try:
+        import chat
+    except ImportError as exc:
+        st.error(f"Missing chat dependency: {exc.name}. Check chat.py and requirements.txt, then redeploy.")
+        return
+    files = ["exp_users.csv", "quality.csv", "store_nights.csv"]
+    missing = [name for name in files if not (ROOT / name).is_file()]
+    if missing:
+        st.error("Add these files alongside app.py on the deployed branch: " + ", ".join(missing))
+        return
+    try:
+        key = st.secrets.get("GEMINI_API_KEY", "")
+        model = st.secrets.get("GEMINI_MODEL", "")
+    except Exception:
+        key, model = "", ""
+    key = key or os.getenv("GEMINI_API_KEY", "")
+    model = model or os.getenv("GEMINI_MODEL", "")
+    history = st.session_state.setdefault("zippto_messages", [])
+    ai = False
+    if key:
+        ai = st.toggle("Use Gemini for questions outside the catalog", value=False, key="zippto_ai")
+        if ai:
+            st.caption("Custom prompts and the table schema are sent to Gemini. Avoid entering personal information. Check generated SQL before relying on results.")
+    else:
+        st.caption("Guided chat is active. Ask one of 17 supported questions in your own words, or type Q1–Q17. Free-form AI is optional.")
+
+    def match_prompt(prompt):
+        text = re.sub(r"[^a-z0-9]+", " ", prompt.lower()).strip()
+        match = re.fullmatch(r"(?:q|question)?\s*(\d{1,2})", text)
+        if match:
+            return chat.QUESTIONS.get(int(match.group(1)))
+        # Avoid silently substituting all-city results for a city-specific request.
+        if any(city.lower() in text for city in CITIES) or re.search(r"\b(?:today|yesterday|last week|last month|forecast|tomorrow|predict)\b", text):
+            return None
+        rules = [
+            (14, r"\bbreak ?even\b"),
+            (10, r"\b(?:duplicates?|deduplication|deduplicate)\b"),
+            (11, r"\b(?:utc|timezone|time zone)\b"),
+            (8, r"\b(?:repeat|repeated|repeaters|retention)\b"),
+            (5, r"\b(?:on time|punctual|promised minutes|late deliveries)\b"),
+            (9, r"\brefund(?:s|ed)?\b.*\b(?:rate|percentage|percent|share)\b|\b(?:rate|percentage|percent|share)\b.*\brefund(?:s|ed)?\b"),
+            (13, r"\b(?:novelty|weekly lift|lift by week|week by week|lift over time)\b"),
+            (16, r"\b(?:busiest|peak) (?:night )?hour\b|\borders (?:per|by) hour\b"),
+            (15, r"\bstores?\b.*\b(?:worst|best|profit|margin|contribution|loses|loss)\b|\b(?:worst|best|profit|margin|contribution|loses|loss)\b.*\bstores?\b"),
+            (7, r"\bcit(?:y|ies)\b.*\b(?:loses|lost|loss|worst|negative|lowest|least)\b|\b(?:worst|lowest|negative|least|loses|loss)\b.*\bcit(?:y|ies)\b"),
+            (2, r"\b(?:gmv|sales)\b.*\bcit(?:y|ies)\b|\bcit(?:y|ies)\b.*\b(?:gmv|sales)\b"),
+            (17, r"\b(?:margin|contribution|profit)\b.*\bcit(?:y|ies)\b|\bcit(?:y|ies)\b.*\b(?:margin|contribution|profit)\b"),
+            (12, r"\b(?:lift|night orders per assigned user|orders per user|frequency lift)\b"),
+            (4, r"\b(?:aov|average order value|average basket)\b"),
+            (3, r"\b(?:share|percentage|percent|proportion)\b.*\bnight\b|\bnight\b.*\b(?:share|percentage|percent|proportion)\b"),
+            (6, r"\b(?:margin|profitability|profitable|make money|lose money|loss per order|profit per order)\b"),
+            (1, r"\b(?:delivered orders|orders after cleaning|cleaned orders|total orders)\b"),
+        ]
+        for number, pattern in rules:
+            if re.search(pattern, text):
+                return chat.QUESTIONS.get(number)
+        return None
+
+    def run_query(sql):
+        users = pd.read_csv(ROOT / "exp_users.csv")
+        quality = pd.read_csv(ROOT / "quality.csv")
+        nights = pd.read_csv(ROOT / "store_nights.csv", parse_dates=["order_date"])
+        conn = chat.connect(raw, users, quality, nights)
+        try:
+            return chat.run(conn, sql)
+        finally:
+            conn.close()
+
+    def answer(prompt, picked=None):
+        item = {"prompt":prompt}
+        spec = picked or match_prompt(prompt)
+        try:
+            if spec:
+                sql = spec["sql"]
+                result = run_query(sql)
+                item.update(label=spec["label"], text=spec["say"](result), result=result, sql=sql)
+            elif ai:
+                count = st.session_state.get("zippto_ai_count",0)
+                if count >= 15:
+                    return dict(prompt=prompt, text="This session has reached 15 AI requests. The verified questions remain available.")
+                st.session_state.zippto_ai_count = count+1
+                custom = chat.gemini_sql(prompt,key,models=(model,)) if model else chat.gemini_sql(prompt,key)
+                sql = chat.validate_sql(custom)
+                result = run_query(sql)
+                item.update(label="Generated SQL",text=f"Returned {len(result)} rows (maximum 200). Review the query below.", result=result,sql=sql)
+            else:
+                suggestion=chat.closest(prompt)
+                item["text"]="I couldn't confidently match that to a supported question. Choose one from the list above."
+                if suggestion:
+                    item["text"]+=" A related option is " + suggestion["label"] + "."
+        except Exception as exc:
+            item["text"]=("The custom request could not be completed. Try a verified question." if not spec else
+                          "The verified query could not run. Check chat.py, the dashboard data and the store calendar.")
+            item["text"]+=" ("+type(exc).__name__+")"
+        return item
+
+    with st.expander("Browse all 17 verified questions"):
+        selected = st.selectbox("Question",list(chat.QUESTIONS),format_func=lambda i:chat.QUESTIONS[i]["label"],key="zippto_pick")
+        run_selected = st.button("Show answer",key="zippto_show")
+    a,b,c = st.columns(3)
+    quick = None
+    for dest,number,label in [(a,6,"Night vs day margin"),(b,12,"Free delivery lift"),(c,7,"Worst city")]:
+        if dest.button(label, key=f"quick_{number}",use_container_width=True):
+            quick=number
+    if st.button("Clear conversation", key="zippto_clear"):
+        history.clear()
+    typed=st.chat_input("Ask about night delivery, e.g. Which city loses the most?",key="zippto_prompt",max_chars=500)
+    if run_selected or quick is not None:
+        picked = chat.QUESTIONS[quick if quick is not None else selected]
+        history.append(answer(picked["label"],picked))
+    elif typed and typed.strip():
+        with st.spinner("Checking the data…"):
+            history.append(answer(typed.strip()))
+    del history[:-10]
+    if not history:
+        with st.chat_message("assistant"):
+            st.write("Try “Which city loses the most per night order?” or “What was the free delivery lift?”")
+    for i,item in enumerate(history):
+        with st.chat_message("user"):
+            st.text(item["prompt"])
+        with st.chat_message("assistant"):
+            if "label" in item:
+                st.caption("Answer scope · "+item["label"])
+            st.write(item["text"])
+            if "result" in item:
+                df=item["result"]
+                st.dataframe(df,hide_index=True,width="stretch")
+                with st.expander("View SQL"):
+                    st.code(item["sql"],language="sql")
+                st.download_button("Download CSV",to_csv(df),f"zippto_answer_{i+1}.csv","text/csv",key=f"zippto_csv_{i}")
+
+if st.session_state.page == "Ask the data":
+    st.sidebar.caption("Full study · no order filters")
+    render_chat()
+    st.stop()
+
 RESET = {"mode": "Since launch", "city": [], "band": [], "grp": [], "hrs": (0, 23), "q": ""}
 for k_, v_ in RESET.items(): st.session_state.setdefault(f"f_{k_}", v_)
 if st.sidebar.button("Reset filters", icon=":material/restart_alt:", use_container_width=True):
@@ -148,7 +291,7 @@ def apply(frame, s, e):
     f = frame[(frame.order_date.dt.date >= s) & (frame.order_date.dt.date <= e) & frame.hour.between(*hrs)]
     for col, v in sel.items():
         if v: f = f[f[col].isin(v)]
-    if q: f = f[f.order_id.str.contains(q, case=False) | f.customer_id.str.contains(q, case=False) | f.store_id.str.contains(q, case=False)]
+    if q: f = f[f.order_id.str.contains(q, case=False, regex=False, na=False) | f.customer_id.str.contains(q, case=False, regex=False, na=False) | f.store_id.str.contains(q, case=False, regex=False, na=False)]
     return f
 d = apply(raw, start, end); span = (end - start).days + 1
 prev = apply(raw, start - pd.Timedelta(days=span), start - pd.Timedelta(days=1)) if mode != "All 16 weeks" else raw.iloc[0:0]
@@ -230,7 +373,7 @@ elif page == "Unit economics":
     else:
         g = n.groupby("city").cm.mean().sort_values().reset_index()
         a.plotly_chart(style(px.bar(g, x="cm", y="city", orientation="h", text_auto=".1f", color="cm", color_continuous_scale="RdYlGn", color_continuous_midpoint=0, title="Margin per night order by city (₹)", labels={"cm": "₹ per order", "city": ""})), width="stretch", theme=None)
-        be = STORE_COST / n.var_cm.mean() if n.var_cm.mean() > 0 else float("nan"); sn = n.groupby(["store_id", "order_date"]).size()
+        be = np.ceil(STORE_COST / n.var_cm.mean()) if n.var_cm.mean() > 0 else float("nan"); sn = n.groupby(["store_id", "order_date"]).size()
         b.markdown("#### Break-even"); b.metric("Earned per night order before store cost", f"₹{n.var_cm.mean():.1f}")
         b.metric("Orders a store needs per night", f"{be:.0f}"); b.metric("Actual orders per store-night", f"{sn.mean():.0f}", f"{sn.mean() - be:+.0f} vs break-even")
     with st.expander("Margin build-up (₹ per order)"): table(d.groupby("time").agg(net_revenue=("net_rev", "mean"), after_rider_packing=("var_cm", "mean"), after_store_cost=("cm", "mean")).round(1), 160, True)
