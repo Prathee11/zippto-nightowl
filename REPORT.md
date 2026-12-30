@@ -291,6 +291,4 @@ Fixed two-week holdout: train 28 Sep–8 Nov, test 9–22 Nov. Forecast uses fin
 
 Claude assisted with the initial profiling, SQL, dashboard and memo. ChatGPT helped debug the Streamlit interface, validate the experiment and prepare regression tests.
 
-The original AI-assisted refund check used an ambiguous refund column. Qualifying the column with the correct table alias resolved the query error. The rebuild checks that each refund matches a delivered order and never exceeds its GMV.
-
 Another check exposed a misleading comparison. Selecting only control made the old experiment show an undefined lift while its caption still claimed a benefit. The corrected page compares both groups, including people with no orders. The checks use the raw CSVs to reproduce the twelve answers and reconcile scheduled store costs with the margin calculation.
